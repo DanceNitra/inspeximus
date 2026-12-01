@@ -107,3 +107,28 @@ def test_a_404_is_not_retried(monkeypatch):
     with pytest.raises(mirror.urllib.error.HTTPError):
         mirror.fetch("https://example.test/x")
     assert calls["n"] == 1
+
+def _status(**over):
+    """A status dict shaped like a healthy run, for the exit-code tests below to spoil one field of."""
+    base = {"sweep": {"clean": True, "private_by_path": [], "private_by_content": []},
+            "pages_saved": 166, "bytes": 1024.0, "refused_by_path": [], "errors": [], "seconds": 1.0}
+    base.update(over)
+    return base
+
+
+@pytest.mark.parametrize("over,expected", [
+    ({}, 0),
+    ({"errors": ["https://x/favicon.svg: HTTP 404"]}, 1),
+    ({"sweep": {"clean": False, "private_by_path": [], "private_by_content": []}}, 1),
+    ({"pages_saved": 0}, 1),
+])
+def test_the_exit_code_answers_for_the_error_list_too(monkeypatch, tmp_path, over, expected):
+    """A run that prints an error must not return 0.
+
+    The error list was missing from the exit condition, so the agora mirror printed "1 errors" and
+    returned 0 on every run for months: a favicon that had never existed 404'd on every page and the
+    cron reported success. An error means the mirror is INCOMPLETE, which is the one thing a second
+    copy of a published record must not be quietly.
+    """
+    monkeypatch.setattr(mirror, "mirror", lambda *a, **k: _status(**over))
+    assert mirror.main(["--base", "https://example.test/", "--out", str(tmp_path)]) == expected

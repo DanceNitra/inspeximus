@@ -194,7 +194,12 @@ def main(argv=None) -> int:
              status["seconds"]))
     for row in status["sweep"]["private_by_path"] + status["sweep"]["private_by_content"]:
         print("  PRIVATE: %s (%s)" % (row["path"], row["matched"]))
-    return 0 if status["sweep"]["clean"] and status["pages_saved"] else 1
+    # The error list belongs in this verdict. It was left out, so the run printed "1 errors" and
+    # returned 0: the agora site's favicon.svg had 404'd on every page for months and the cron that
+    # mirrors it reported success the whole time. The docstring above has always promised "Exit 0
+    # only when every page fetched", and this is the line that has to keep that promise. An error
+    # means the mirror is INCOMPLETE, which is the one thing a second copy must not be quietly.
+    return 0 if status["sweep"]["clean"] and status["pages_saved"] and not status["errors"] else 1
 
 
 if __name__ == "__main__":
