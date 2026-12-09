@@ -21,6 +21,14 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
         python: ["3.10", "3.12"]
+        # GitHub cancels a macOS arm64 job it never hands to a runner: the job ends with zero
+        # steps and the run goes red without our code running once. Measured on 2026-12-09 over
+        # the last 20 runs: 2 red runs, both this, 5% of macOS jobs. Dropping the second macOS
+        # job halves that exposure. Python 3.10 keeps full coverage on Ubuntu and Windows, and
+        # macOS still runs on arm64, so no platform and no version stops being tested.
+        exclude:
+          - os: macos-latest
+            python: "3.10"
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
