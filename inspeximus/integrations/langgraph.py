@@ -32,6 +32,12 @@ from langgraph.store.base import (
     BaseStore, Item, SearchItem, GetOp, PutOp, SearchOp, ListNamespacesOp,
 )
 from langgraph.checkpoint.base import BaseCheckpointSaver, CheckpointTuple
+
+try:                                        # added in langgraph-checkpoint 4.4; older versions lack it
+    from langgraph.checkpoint.base import writes_sort_key
+except ImportError:                         # same key the library documents: (task_path, task_id, idx)
+    def writes_sort_key(task_path: str, task_id: str = "", idx: int = 0):
+        return (task_path, task_id, idx)
 from .._surface import open_store          # one surface posture; see _surface.py
 
 _b = lambda x: base64.b64encode(x).decode()      # bytes -> ascii for JSON meta
@@ -327,7 +333,15 @@ class InspeximusSaver(BaseCheckpointSaver):
             wm = w.get("meta") or {}
             if (wm.get("kind") == "lg_write" and wm.get("thread") == thread
                     and wm.get("ns") == ns and wm.get("cid") == cid):
-                writes.append((wm["task_id"], wm["channel"], self.serde.loads_typed((wm["wtype"], _ub(wm["wblob"])))))
+                writes.append((writes_sort_key(wm.get("task_path") or "", wm["task_id"], wm.get("idx") or 0),
+                               (wm["task_id"], wm["channel"],
+                                self.serde.loads_typed((wm["wtype"], _ub(wm["wblob"]))))))
+        # get_tuple must return pending writes in writes_sort_key order, not the order they were put.
+        # Live execution applies a super-step's task writes in that order, so an order-sensitive
+        # reducer replaying ours would rebuild a different value than the run produced. Writes with
+        # no task_path (graph input, update_state, Command updates) sort first, by task_id.
+        # LangGraph's own conformance suite caught it: test_get_tuple_pending_writes_in_writes_sort_key_order.
+        writes = [w for _, w in sorted(writes, key=lambda pair: pair[0])]
         cur = {"configurable": {"thread_id": thread, "checkpoint_ns": ns, "checkpoint_id": cid}}
         parent = m.get("parent")
         parent_cfg = ({"configurable": {"thread_id": thread, "checkpoint_ns": ns, "checkpoint_id": parent}}
