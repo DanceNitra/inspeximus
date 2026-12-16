@@ -4488,7 +4488,10 @@ class Inspeximus:
                 f"remember(source={{'authority': {source['authority']!r}}}): with supersession='authority' "
                 f"the authority must be a finite number (it is clamped to [0, 1]).")
         rec = {"id": mid, "text": text, "tags": list(tags or []), "value": float(value),
-               "ts": now, "iso": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+               # gmtime(now), not gmtime(): a second clock read can tick between the two, and the
+               # record then carries an iso one second away from its own ts. _normalise_loaded
+               # re-derives iso from ts for a record that lacks it, so the two disagreed.
+               "ts": now, "iso": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)),
                # A PER-RECORD NONCE, since 2.40.0, folded into the receipt's content hashes by
                # _write_commit. The write receipts beside the store keep sha256(text, key) for every
                # record, erased ones included, and a red team recovered an erased phone number from
