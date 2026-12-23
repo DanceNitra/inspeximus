@@ -361,7 +361,7 @@ def _make_class(base):
                                        "note": "the previous value for this key is no longer recalled"})
                 if tool_name == "inspeximus_revert":
                     out = self._store.revert(args["key"])
-                    return json.dumps({"ok": bool(out), "key": args["key"], "result": out})
+                    return json.dumps({"ok": bool(out.get("ok")), "key": args["key"], "result": out})
                 if tool_name == "inspeximus_forget":
                     out = self._store.forget_subject(args["subject"])
                     return json.dumps({"ok": True, "subject": args["subject"], "result": out})

@@ -339,7 +339,7 @@
    "decision_syncs": 0,
    "partition_registry_reads": 0,
    "guard_shape_scans": 0,
-   "tracked_gets": 476325
+   "tracked_gets": 486525
   },
   "seconds_median": 0.1613,
   "seconds_min": 0.1385,
@@ -510,7 +510,7 @@
    "decision_syncs": 0,
    "partition_registry_reads": 0,
    "guard_shape_scans": 0,
-   "tracked_gets": 20032,
+   "tracked_gets": 21832,
    "token_builds": 1202
   },
   "seconds_median": 0.1231,
@@ -545,7 +545,7 @@
    "decision_syncs": 0,
    "partition_registry_reads": 0,
    "guard_shape_scans": 0,
-   "tracked_gets": 23832,
+   "tracked_gets": 24432,
    "foreign_stamps": 0,
    "token_builds": 1402,
    "rows_parsed": 1400,
@@ -859,7 +859,7 @@
    "decision_syncs": 0,
    "partition_registry_reads": 0,
    "guard_shape_scans": 0,
-   "tracked_gets": 24120,
+   "tracked_gets": 24440,
    "sleep_similarity_calls_cluster": 1960,
    "sleep_similarity_calls_pairs": 6760,
    "sleep_regex_calls": 6080
@@ -896,7 +896,7 @@
    "decision_syncs": 0,
    "partition_registry_reads": 0,
    "guard_shape_scans": 0,
-   "tracked_gets": 3019
+   "tracked_gets": 3021
   },
   "seconds_median": 0.0098,
   "seconds_min": 0.0067,

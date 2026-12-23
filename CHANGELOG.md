@@ -1,3 +1,24 @@
+## Unreleased
+
+### Fixed
+
+- **Two projects that use the same key each keep their own current value.** Supersession compared the key and the tenant and never the project. A decision on topic `deploy` in one project therefore retired the decision on topic `deploy` in another, and a recall scoped to the first project then returned nothing. Records stamped with different projects no longer retire each other on a write, a reload or an import, and the echo guard, the revert path, `route`, `as_of`, `decisions_in_force`, `observe`, value suppression and `consolidate` follow the same rule. Key strings do not change.
+
+### Added
+
+- `recall(project=..., project_only=True)` leaves out memories with no project stamp, in Python and over MCP.
+- In a scoped recall, a hit with no project stamp carries `project_unknown: True`.
+- `project=` on `current`, `history`, `as_of`, `believed_at`, `decisions_in_force`, `verify_claim`, `check_conflict`, `check_code`, `symbol_status`, `observe`, `provenance`, `retire`, `revert_challenge`, `revert_capability`, `revert_intent`, `restore_intent`, `revert_now` and `restore_now`, and `--project` on `inspeximus revert`. `history` rows carry `project`.
+
+### Changed
+
+- In a scoped recall, the project's own memories rank before equally relevant memories with no project stamp. Before, the write order decided.
+- `revert(key)` with no `project` returns `ambiguous_project` and changes nothing when several projects hold a value for the key. `route`, `revert_now` and `restore_now` refuse the same way, and a revert capability does not authorize such a call.
+- A signed revert restores the value into the project of the record it names. Before, the restored record had no project stamp.
+- `rectify` names the projects that still hold a value for the key in `still_active_in_projects`.
+- The Hermes `inspeximus_revert` tool returns `ok: false` when the revert was refused. `retire_key` over MCP ends the key for the server's project and names the others in `still_active_in_projects`. `check_conflict`, `check_code` and `symbol_status` over MCP answer for the server's project.
+- A record with no project stamp stays global: it still supersedes, and is superseded by, a record of any project. A value that an earlier version retired across projects is not restored automatically.
+
 ## 3.27.0 - UPGRADE IF you run more than one agent session against one store
 
 ### Changed

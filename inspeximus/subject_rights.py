@@ -233,11 +233,11 @@ def rectify(store, key: str, text: str, actor: str, reason: str, ledger=None, su
         from .errors import UsageError
         raise UsageError("a rectification needs an actor (who asked or approved) and a reason")
     _ledger_can_take_the_entry(ledger)
-    prev = None
-    for r in store.items:
-        if r.get("key") == key and r.get("status") == "active":
-            prev = r
-            break
+    from .core import _in_project, _project_of
+    # What THIS write corrects: another project's value stays, and is reported below (3.28.0).
+    prevs = [r for r in store.items if r.get("key") == key and r.get("status") == "active"
+             and _in_project(r, remember_kwargs.get("project"))]
+    prev = prevs[0] if prevs else None
     if subject is not None and "source" not in remember_kwargs:
         remember_kwargs["source"] = {"doc": subject}       # the shape erasure and attribution resolve on
     new_id = store.remember(text, key=key, **remember_kwargs)
@@ -250,10 +250,19 @@ def rectify(store, key: str, text: str, actor: str, reason: str, ledger=None, su
     for r in store.items:
         if prev and r.get("id") == prev["id"]:
             out["previous_status"] = r.get("status")
+    if len(prevs) > 1:
+        out["previous_ids"] = [r["id"] for r in prevs]
+    # AN OBJECTION TO THE DATA IS NOT LIMITED TO ONE PROJECT. A value another project still holds for this key is
+    # named, in the result and in the ledger, so a request is not closed over a copy nobody looked at.
+    elsewhere = sorted({_project_of(r) for r in store.items if r.get("key") == key and r.get("status") == "active"
+                        and r.get("id") != new_id} - {None, remember_kwargs.get("project")})
+    if elsewhere:
+        out["still_active_in_projects"] = elsewhere
     if ledger is not None:
         extra = {"event": "rectify", "subject": subject, "request_id": request_id,
                  "key": key, "reason": reason, "previous_id": out["previous_id"],
                  "new_id": new_id, "memory_receipt": out["memory_receipt"]}
+        extra.update({k: out[k] for k in ("previous_ids", "still_active_in_projects") if k in out})
         if blocked:
             extra.update(blocked=True, policy=lw.get("policy"), current_id=lw.get("current_id"))
         entry = ledger.record("rights:rectify", inputs={"key": key, "reason": reason, "request_id": request_id},

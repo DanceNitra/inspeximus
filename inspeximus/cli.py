@@ -678,6 +678,7 @@ def _main(argv, seen):
 
     v = sub.add_parser("revert", help="roll a key back to the value it superseded")
     v.add_argument("key")
+    v.add_argument("--project", help="whose value to revert, when several projects use the key")
 
     f = sub.add_parser("forget", help="hard-delete memories (by --key, --id, or --contains)")
     f.add_argument("--key")
@@ -2121,7 +2122,7 @@ def _main(argv, seen):
                 print(f"- {who} -> {r['agent']}: {r['kind']}={r['value']!r}{state}")
 
     elif a.cmd == "revert":
-        res = m.revert(a.key)
+        res = m.revert(a.key, project=a.project or None)
         m._save(force=True)
         # A REFUSED revert used to print "reverted region: now -> {'ok': False, ...}" and exit 0, so
         # `inspeximus revert region && echo rolled-back` printed rolled-back after nothing had rolled back.

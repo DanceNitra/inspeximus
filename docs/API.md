@@ -125,19 +125,29 @@ From Python the same thing is two keyword arguments:
 m.remember("the deploy channel is BLUE-9", project="web-app")
 m.recall("deploy channel", project="web-app")   # web-app's memories + every unstamped one
 m.recall("deploy channel")                      # project=None searches EVERY project
+m.recall("deploy channel", project="web-app", project_only=True)   # web-app's memories only
 ```
+
+A memory with no project stamp may belong to another project. In a scoped recall, each such hit carries
+`project_unknown: True`. At equal relevance, the project's own memories come first. A more relevant unstamped memory
+still ranks first, so pass `project_only=True` for the set that is allowed to drive an action.
 
 The escape hatch for "I know I wrote this somewhere" is `recall(all_projects=True)` over MCP (`project=None` in
 Python); each hit then names the project it came from. `projects()` lists the scopes present with a count each,
 and `where_am_i()` reports the resolved store path, which rule chose it, and the active scope.
 
-**One honest limit.** Supersession keys are global to the store and are **not** namespaced by project. Two
-projects writing the same `key` (or the same `remember_decision` `topic`, which becomes `decision::<topic>`) still
-supersede one another, and under a project scope the loser then sees *nothing* rather than the other project's
-value. Namespacing the key space would change `revert(key)`, `history(key)` and every `decision::<topic>` already
-stored for existing users, so this is documented rather than silently changed: qualify the topic per project
-(`topic="web-app/database"`), or give each project its own store with `INSPEXIMUS_SCOPE=project`, which isolates
-the key space too.
+**One key, several projects (3.28.0).** Two records stamped with different projects never retire each other, so two
+projects can use the same `key` or the same `remember_decision` `topic` and each keeps its own current value. The key
+string does not change: `decision::<topic>` stays the key in every project. To ask for one project's value, pass
+`project=` to `current`, `history`, `as_of`, `believed_at`, `decisions_in_force`, `verify_claim`, `check_conflict`, `observe`,
+`provenance`, `revert`, `revert_now`, `restore_now` or `retire`. The MCP tools pass the server's project. If several projects hold a value and
+`revert(key)` gets no `project`, it changes nothing and returns `reason: "ambiguous_project"`. A routed revert or delete,
+`revert_now` and `restore_now` refuse the same way, also with a valid capability: a capability names one record.
+
+**The limit that remains.** A record with no project stamp is global. A write from any project retires it, for every
+project, and a write with no stamp retires every project's value for that key. Before 3.28.0 the same applied between
+two named projects. A value retired that way stays retired after the upgrade: `history(key)` shows it, and writing the
+decision again restores it.
 
 ## Claude Code: deterministic auto-capture memory (1.10.0)
 

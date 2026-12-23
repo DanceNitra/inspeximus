@@ -1192,7 +1192,7 @@
  {
   "name": "route stops declaring a parent at every write site",
   "file": "inspeximus/core.py",
-  "old": "            cur_rec = self._current_active(kk) if kk else None\n            return [cur_rec[\"id\"]] if cur_rec else None",
+  "old": "            cur_rec = self._current_active(kk, project) if kk else None\n            return [cur_rec[\"id\"]] if cur_rec else None",
   "new": "            return None",
   "tests": [
    "tests/test_route_correction_lineage.py"
@@ -1201,8 +1201,8 @@
  {
   "name": "route declares a parent even when there is no key",
   "file": "inspeximus/core.py",
-  "old": "            cur_rec = self._current_active(kk) if kk else None",
-  "new": "            cur_rec = self._current_active(kk) if kk else (self.items[0] if self.items else None)",
+  "old": "            cur_rec = self._current_active(kk, project) if kk else None",
+  "new": "            cur_rec = self._current_active(kk, project) if kk else (self.items[0] if self.items else None)",
   "tests": [
    "tests/test_route_correction_lineage.py"
   ]
@@ -2040,8 +2040,8 @@
  {
   "file": "inspeximus/core.py",
   "name": "the L1 key drops the agent, so a hit crosses agents",
-  "old": "        ck = (self.tenant, getattr(self, \"agent\", None), key)",
-  "new": "        ck = (self.tenant, None, key)",
+  "old": "        ck = (self.tenant, getattr(self, \"agent\", None), key, project)",
+  "new": "        ck = (self.tenant, None, key, project)",
   "tests": [
    "tests/test_the_l1_cache_never_serves_across_a_scope_and_never_outlives_a_write.py"
   ]
@@ -2094,8 +2094,8 @@
  {
   "file": "inspeximus/core.py",
   "name": "retire reaches past the handle's scope",
-  "old": "        targets = [r for r in self.items if r.get(\"key\") == k and r.get(\"status\") == \"active\"]",
-  "new": "        targets = [r for r in self._items if r.get(\"key\") == k and r.get(\"status\") == \"active\"]",
+  "old": "        targets = [r for r in self.items if r.get(\"key\") == k and r.get(\"status\") == \"active\"\n",
+  "new": "        targets = [r for r in self._items if r.get(\"key\") == k and r.get(\"status\") == \"active\"\n",
   "tests": [
    "tests/test_retire_ends_a_key_with_no_replacement.py"
   ]
@@ -2402,8 +2402,8 @@
  {
   "file": "inspeximus/core.py",
   "name": "the verbatim restatement is retired like junk",
-  "old": "                _same = [r for r in active if r.get(\"object\") is not None and r.get(\"text\") == rec.get(\"text\")]\n                if _same:",
-  "new": "                _same = []\n                if _same:",
+  "old": "                if all(_same):",
+  "new": "                if False:",
   "tests": [
    "tests/test_a_verbatim_restatement_carries_its_lineage_through_the_objectless_guard.py"
   ]
@@ -2411,8 +2411,8 @@
  {
   "file": "inspeximus/core.py",
   "name": "any objectless write inherits the object, junk included",
-  "old": "                _same = [r for r in active if r.get(\"object\") is not None and r.get(\"text\") == rec.get(\"text\")]",
-  "new": "                _same = [r for r in active if r.get(\"object\") is not None]",
+  "old": "next((r for r in g if r.get(\"object\") is not None and r.get(\"text\") == rec.get(\"text\")), None)",
+  "new": "next((r for r in g if r.get(\"object\") is not None), None)",
   "tests": [
    "tests/test_a_verbatim_restatement_carries_its_lineage_through_the_objectless_guard.py"
   ]
@@ -2573,8 +2573,8 @@
  {
   "file": "inspeximus/core.py",
   "name": "3.5.1 retire() stops naming the status it set (re-anchored to the 3.5.2 wording)",
-  "old": "                \"status\": \"superseded\", \"policy\": \"retired\",\n                # 3.5.2: the same verdict a write gets; a retirement that did not reach disk is",
-  "new": "                # 3.5.2: the same verdict a write gets; a retirement that did not reach disk is",
+  "old": "                \"status\": \"superseded\", \"policy\": \"retired\",\n                **({\"still_active_in_projects\"",
+  "new": "                **({\"still_active_in_projects\"",
   "tests": [
    "tests/test_a_blocked_write_says_so_on_every_surface_and_retire_names_its_status.py"
   ]
@@ -3182,8 +3182,8 @@
  {
   "name": "rights: a rectification lands before the ledger is checked",
   "file": "inspeximus/subject_rights.py",
-  "old": "    _ledger_can_take_the_entry(ledger)\n    prev = None\n",
-  "new": "    prev = None\n",
+  "old": "    _ledger_can_take_the_entry(ledger)\n    from .core import _in_project, _project_of\n",
+  "new": "    from .core import _in_project, _project_of\n",
   "tests": [
    "tests/test_the_mcp_server_signs_with_the_stores_key.py"
   ]
@@ -5353,8 +5353,8 @@
  {
   "name": "a state toggle ends a keyed value because of another key",
   "file": "inspeximus/core.py",
-  "old": "        if older.get(\"key\") and ((older.get(\"tenant\"), older.get(\"key\"))",
-  "new": "        if False and older.get(\"key\") and ((older.get(\"tenant\"), older.get(\"key\"))",
+  "old": "                older.get(\"key\") and ((older.get(\"tenant\"), older.get(\"key\"))",
+  "new": "                False and older.get(\"key\") and ((older.get(\"tenant\"), older.get(\"key\"))",
   "tests": [
    "tests/test_a_state_toggle_never_ends_another_key.py"
   ]
@@ -5362,8 +5362,8 @@
  {
   "name": "an unkeyed note ends a keyed value through the state toggle",
   "file": "inspeximus/core.py",
-  "old": "        if older.get(\"key\") and ((older.get(\"tenant\"), older.get(\"key\"))",
-  "new": "        if older.get(\"key\") and newer.get(\"key\") and ((older.get(\"tenant\"), older.get(\"key\"))",
+  "old": "                older.get(\"key\") and ((older.get(\"tenant\"), older.get(\"key\"))",
+  "new": "                older.get(\"key\") and newer.get(\"key\") and ((older.get(\"tenant\"), older.get(\"key\"))",
   "tests": [
    "tests/test_a_state_toggle_never_ends_another_key.py"
   ]
@@ -5371,8 +5371,8 @@
  {
   "name": "keyed records never toggle, not even two values of one key",
   "file": "inspeximus/core.py",
-  "old": "        if older.get(\"key\") and ((older.get(\"tenant\"), older.get(\"key\"))",
-  "new": "        if older.get(\"key\") or ((older.get(\"tenant\"), older.get(\"key\"))",
+  "old": "                older.get(\"key\") and ((older.get(\"tenant\"), older.get(\"key\"))",
+  "new": "                older.get(\"key\") or ((older.get(\"tenant\"), older.get(\"key\"))",
   "tests": [
    "tests/test_a_state_toggle_never_ends_another_key.py"
   ]
@@ -5380,8 +5380,8 @@
  {
   "name": "the state toggle's key identity ignores the tenant",
   "file": "inspeximus/core.py",
-  "old": "!= (newer.get(\"tenant\"), newer.get(\"key\"))):",
-  "new": "!= (older.get(\"tenant\"), newer.get(\"key\"))):",
+  "old": "!= (newer.get(\"tenant\"), newer.get(\"key\")))):",
+  "new": "!= (older.get(\"tenant\"), newer.get(\"key\")))):",
   "tests": [
    "tests/test_a_state_toggle_never_ends_another_key.py"
   ]
@@ -16562,6 +16562,177 @@
   "new": "    return hashlib.sha256(doc.encode(\"utf-8\")).digest()\n",
   "tests": [
    "tests/test_a_hand_edited_store_fuzz_never_silences_the_prompt_hook.py"
+  ]
+ },
+ {
+  "name": "3.28: two projects collide on one key again",
+  "file": "inspeximus/core.py",
+  "old": "    return pa is None or pb is None or pa == pb",
+  "new": "    return True",
+  "tests": [
+   "tests/test_one_key_in_two_projects.py"
+  ]
+ },
+ {
+  "name": "3.28: an unstamped record no longer collides with a project",
+  "file": "inspeximus/core.py",
+  "old": "    return pa is None or pb is None or pa == pb",
+  "new": "    return pa == pb",
+  "tests": [
+   "tests/test_one_key_in_two_projects.py"
+  ]
+ },
+ {
+  "name": "3.28: supersession ignores the project of the row it retires",
+  "file": "inspeximus/core.py",
+  "old": "            if not _projects_collide(r, rec):\n                continue ",
+  "new": "            if False:\n                continue ",
+  "tests": [
+   "tests/test_one_key_in_two_projects.py"
+  ]
+ },
+ {
+  "name": "3.28: a capability acts on every project when none is named",
+  "file": "inspeximus/core.py",
+  "old": "        if self._ambiguous_projects(key, project):\n            return False\n",
+  "new": "        if False:\n            return False\n",
+  "tests": [
+   "tests/test_one_key_in_two_projects.py"
+  ]
+ },
+ {
+  "name": "3.28: a routed delete does not ask whose value",
+  "file": "inspeximus/core.py",
+  "old": "            if _held_by:\n                return {\"intent\": \"delete\"",
+  "new": "            if False:\n                return {\"intent\": \"delete\"",
+  "tests": [
+   "tests/test_one_key_in_two_projects.py"
+  ]
+ },
+ {
+  "name": "3.28: the echo guard reads every project as one ledger",
+  "file": "inspeximus/core.py",
+  "old": "for live, g in zip(_ledgers, _project_groups(same_key))",
+  "new": "for live, g in [([r for r in same_key if r.get(\"status\") == \"active\"], same_key)]",
+  "tests": [
+   "tests/test_one_key_in_two_projects.py"
+  ]
+ },
+ {
+  "name": "3.28: a reload settles every project as one group",
+  "file": "inspeximus/core.py",
+  "old": "        for rows in [g for rs in by_key.values() for g in _project_groups(rs)]:",
+  "new": "        for rows in by_key.values():",
+  "tests": [
+   "tests/test_one_key_in_two_projects.py"
+  ]
+ },
+ {
+  "name": "3.28: the state toggle crosses projects",
+  "file": "inspeximus/core.py",
+  "old": "        if not _projects_collide(older, newer) or (",
+  "new": "        if False or (",
+  "tests": [
+   "tests/test_one_key_in_two_projects.py"
+  ]
+ },
+ {
+  "name": "3.28: the L1 key drops the project",
+  "file": "inspeximus/core.py",
+  "old": "        ck = (self.tenant, getattr(self, \"agent\", None), key, project)",
+  "new": "        ck = (self.tenant, getattr(self, \"agent\", None), key, None)",
+  "tests": [
+   "tests/test_one_key_in_two_projects.py"
+  ]
+ },
+ {
+  "name": "3.28: a signed revert restores without the project",
+  "file": "inspeximus/core.py",
+  "old": "\"instream\": \"relative\"},\n                                project=scope)",
+  "new": "\"instream\": \"relative\"},\n                                project=None)",
+  "tests": [
+   "tests/test_one_key_in_two_projects.py"
+  ]
+ },
+ {
+  "name": "3.28: as_of misses that another project ended the global value",
+  "file": "inspeximus/core.py",
+  "old": "        if best is None or self._ended_by_another_project(best, key, when, as_recorded):",
+  "new": "        if best is None:",
+  "tests": [
+   "tests/test_one_key_in_two_projects.py"
+  ]
+ },
+ {
+  "name": "3.28: rectify forgets the other projects' copies",
+  "file": "inspeximus/subject_rights.py",
+  "old": "    if elsewhere:\n",
+  "new": "    if False:\n",
+  "tests": [
+   "tests/test_one_key_in_two_projects.py"
+  ]
+ },
+ {
+  "name": "3.28: the MCP retire_key ends every project's key",
+  "file": "inspeximus/mcp_server.py",
+  "old": "source={\"doc\": source} if source else None, project=_PROJECT)",
+  "new": "source={\"doc\": source} if source else None)",
+  "tests": [
+   "tests/test_one_key_in_two_projects.py"
+  ]
+ },
+ {
+  "name": "3.28: the unstamped memory is not labelled",
+  "file": "inspeximus/core.py",
+  "old": "                _o[\"project_unknown\"] = True ",
+  "new": "                pass ",
+  "tests": [
+   "tests/test_one_key_in_two_projects.py"
+  ]
+ },
+ {
+  "name": "3.28: equal relevance leaves the write order to decide",
+  "file": "inspeximus/core.py",
+  "old": "        if project is not None and not project_only and len(scored) > 1:",
+  "new": "        if False:",
+  "tests": [
+   "tests/test_one_key_in_two_projects.py"
+  ]
+ },
+ {
+  "name": "3.28: project_only keeps the unstamped memories",
+  "file": "inspeximus/core.py",
+  "old": "(str(project),) if project_only else (None, str(project))",
+  "new": "(None, str(project))",
+  "tests": [
+   "tests/test_one_key_in_two_projects.py"
+  ]
+ },
+ {
+  "name": "3.28: the recall index serves one pool for both project modes",
+  "file": "inspeximus/core.py",
+  "old": "                            bool(project_only), user_id,\n",
+  "new": "                            user_id,\n",
+  "tests": [
+   "tests/test_one_key_in_two_projects.py"
+  ]
+ },
+ {
+  "name": "3.28: the shared report pool ignores project_only",
+  "file": "inspeximus/core.py",
+  "old": "scope, project, bool(project_only),\n",
+  "new": "scope, project,\n",
+  "tests": [
+   "tests/test_one_key_in_two_projects.py"
+  ]
+ },
+ {
+  "name": "3.28: the MCP hit drops the unknown-project label",
+  "file": "inspeximus/mcp_server.py",
+  "old": "    if rec.get(\"project_unknown\"):",
+  "new": "    if False:",
+  "tests": [
+   "tests/test_one_key_in_two_projects.py"
   ]
  }
 ]

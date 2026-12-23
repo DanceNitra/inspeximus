@@ -95,26 +95,29 @@ def deprecate_symbol(store, old: str, new: str, reason: str = "", project: str |
     return {"symbol": old, "replacement": new, "reason": reason}
 
 
-def symbol_status(store, name: str) -> dict:
+def symbol_status(store, name: str, project: "str | None" = None) -> dict:
     """Deterministic verdict for one code symbol. Returns {'symbol','verdict','replacement','reason'}:
        - 'superseded' -> a refactor replaced it; `replacement` is what to use instead (do not resurrect `name`).
        - 'active'     -> no recorded deprecation for this symbol (safe to use as far as memory knows).
-    'active' is absence-of-evidence, not a guarantee the symbol exists -- it only means no refactor was recorded."""
-    rec = store._current_active(_key(name))
+    'active' is absence-of-evidence, not a guarantee the symbol exists -- it only means no refactor was recorded.
+    `project` asks for that project's replacement when several projects deprecated the same name."""
+    rec = store._current_active(_key(name), project)
     if rec is None:
         return {"symbol": str(name).strip(), "verdict": "active", "replacement": None, "reason": ""}
     return {"symbol": str(name).strip(), "verdict": "superseded",
             "replacement": rec.get("object"), "reason": _reason_from(rec)}
 
 
-def _deprecations(store) -> dict:
-    """{symbol -> current active deprecation record} for every recorded refactor in this tenant."""
+def _deprecations(store, project: "str | None" = None) -> dict:
+    """{symbol -> current active deprecation record} for every recorded refactor in this tenant, or only for
+    `project` and the unstamped ones: a rename in one project says nothing about another project's code."""
+    from .core import _in_project
     tv = getattr(store, "tenant", None)
     out = {}
     for r in store.items:
         k = r.get("key") or ""
         if (r.get("status") == "active" and k.startswith(_PREFIX)
-                and (tv is None or r.get("tenant") == tv)):
+                and (tv is None or r.get("tenant") == tv) and _in_project(r, project)):
             out[k[len(_PREFIX):]] = r
     return out
 
@@ -140,7 +143,7 @@ def scan_lines(store, code: str) -> list:
     return out
 
 
-def check_code(store, code: str) -> list:
+def check_code(store, code: str, project: "str | None" = None) -> list:
     """Scan a code blob for any symbol a refactor already deprecated -- the 'don't resurrect the old API' guard.
     Whole-identifier match (so `foo` matches `foo(` and `x.foo` but never `foobar`, `foo_bar` or `threshold`);
     a lexical token match, NOT an AST parse (it will also flag a mention in a string/comment -- deterministic and
@@ -148,7 +151,7 @@ def check_code(store, code: str) -> list:
     deprecated symbol the code resurrects, most-used first. Empty list = clean."""
     code = code or ""
     hits = []
-    for sym, rec in _deprecations(store).items():
+    for sym, rec in _deprecations(store, project).items():
         if not sym:
             continue
         n = len(re.findall(_pattern_for(sym, code), code))

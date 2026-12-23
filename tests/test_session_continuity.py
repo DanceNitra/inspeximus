@@ -589,7 +589,8 @@ def test_p4_control_the_record_is_actually_present_in_the_shared_store():
 _CADENCE_KEY = "release::cadence"
 
 
-@broken("MEASURED 1.89.0: supersession keys are GLOBAL, not namespaced by project. Two projects on one "
+@broken("MEASURED 1.89.0, narrowed in 3.28.0: a `project=` stamp now keeps two projects apart (see "
+        "tests/test_one_key_in_two_projects.py); a free-form meta `scope` still does not. Two projects on one "
         "store writing the same key -- and `release::cadence` or `decision::<topic>` is exactly the key "
         "shape the product tells people to use -- collide: B's write SUPERSEDES A's record. Measured on "
         "a plain shared store, project A afterwards sees 0 of its own facts and 1 of B's; with a "

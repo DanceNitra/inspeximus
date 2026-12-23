@@ -144,25 +144,16 @@ def test_remember_decision_carries_the_project_stamp(tmp_path):
     assert "use postgres" not in [h["text"] for h in m.recall("database", k=10, project="beta")]
 
 
-def test_supersession_keys_are_NOT_namespaced_by_project(tmp_path):
-    """A CONFLICT, pinned as behaviour rather than papered over. Reported in the PR, not silently 'fixed'.
-
-    Supersession keys are global to the store. Two projects using the SAME key therefore still supersede one
-    another -- and under a project scope the loser sees NOTHING rather than the other project's value, because
-    its own record is now superseded AND the survivor is filtered out. Namespacing keys by project would
-    change `revert(key)`, `history(key)` and every stored `decision::<topic>` for existing users, so the fix
-    is documentation (qualify the topic per project), not a silent semantic change to a shipped key space.
-
-    This test exists to make the limitation VISIBLE and to fail loudly if anyone changes it by accident.
-    """
+def test_a_shared_key_supersedes_only_inside_its_own_project(tmp_path):
+    """REVERSED IN 3.28.0. This test pinned the opposite as a documented limitation: a same-key write in beta retired
+    alpha's record, and a recall scoped to alpha then saw nothing. The key strings did not change, only which
+    records may retire each other. The full property is in tests/test_one_key_in_two_projects.py."""
     m = _store(tmp_path)
     m.remember("db is postgres", key="database", object="postgres", project="alpha")
     m.remember("db is sqlite", key="database", object="sqlite", project="beta")
 
-    alpha = [h["text"] for h in m.recall("db", k=10, project="alpha")]
-    assert "db is postgres" not in alpha, (
-        "documented limitation changed: alpha's keyed record survived beta's same-key write. If this is now "
-        "intended, update docs/ and the remember_decision docstring, which both state the opposite.")
+    assert [h["text"] for h in m.recall("postgres sqlite", k=10, project="alpha")] == ["db is postgres"]
+    assert [h["text"] for h in m.recall("postgres sqlite", k=10, project="beta")] == ["db is sqlite"]
 
 
 # ── the MCP surface: flag, env var, precedence, and the escape hatch ───────────────────────────────────────

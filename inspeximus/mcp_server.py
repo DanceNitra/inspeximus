@@ -839,6 +839,8 @@ def _compact(rec: dict, snippet_chars: int) -> dict:
     # alone, which is exactly the "a low number reads as a weak yes" failure the tier exists to prevent.
     if rec.get("warrant") is not None:
         out["warrant"] = rec["warrant"]
+    if rec.get("project_unknown"):
+        out["project_unknown"] = True
     return out
 
 
@@ -969,9 +971,10 @@ def remember_decision(decision: str, because: str = "", context: str = "", topic
     subject.
 
     If this server was started with a PROJECT scope, the decision is stamped with it — so "we're going with
-    Postgres here" recorded in one repo does not surface while you work in another. NOTE that the
-    supersession key stays `decision::<topic>` and is NOT namespaced by project: the same topic in two
-    projects still supersedes across them. Use a project-qualified topic when you want them independent.
+    Postgres here" recorded in one repo does not surface while you work in another. The same
+    topic in two projects gives two independent decisions: a new one retires only this project's previous
+    decision, or one with no project stamp. A decision with NO project stamp is global and replaces every
+    project's decision on that topic.
 
     Returns the new memory id and the verdict on the write (`blocked`, `policy`, `current_id`,
     `lineage_dropped`), as `remember` does."""
@@ -1060,7 +1063,8 @@ def observe(text: str, key: str, object: str = "", support: list[str] | None = N
     record stays current meanwhile; nothing is restored until resolve_reopened says so. observe() NEVER supersedes or
     writes — it only flags; a steward closes the review with resolve_reopened(). Use it for contradicting
     evidence you don't want to act on blindly. Returns {reopened, key, pending, need, surfaced_prior, review_id}."""
-    return _MEM.observe(text, key=key, object=object or None, support=support)
+    return _MEM.observe(text, key=key, object=object or None, support=support,
+                        project=_key_scope(key))
 
 
 @mcp.tool()
@@ -1087,7 +1091,8 @@ def recall(query: str, k: int = 6, full: bool = False, snippet_chars: int = 0,
            user_id: str | None = None, agent_id: str | None = None, session_id: str | None = None,
            rerank_by: str | None = None, resolve_conflicts: bool | None = None,
            all_projects: bool = False, with_warrant: bool = False,
-           include_quarantined: bool = False, include_archive: bool = False) -> list[dict]:
+           include_quarantined: bool = False, include_archive: bool = False,
+           project_only: bool = False) -> list[dict]:
     """Retrieve the top-k memories by RELEVANCE × accrued VALUE (not recency). Use this to load relevant prior
     knowledge before reasoning. Records the read-path guards quarantined (instruction-shaped text, 3.5.0)
     are left out unless `include_quarantined` is set; keyword-stuffed records never outrank clean ones.
@@ -1122,18 +1127,23 @@ def recall(query: str, k: int = 6, full: bool = False, snippet_chars: int = 0,
 
     PROJECT SCOPE: when this server runs with `--project <name>`, recall returns only that project's memories
     plus any memory carrying no project stamp (memories written before you adopted a scope stay reachable —
-    adopting one narrows what you see without hiding what you already had). `all_projects=True` is the escape
+    adopting one narrows what you see without hiding what you already had). A hit with no stamp carries
+    `project_unknown: true`: nothing says it is about this project, so check that before you act on it. Set
+    `project_only=True` to leave such memories out. `all_projects=True` is the escape
     hatch for "I know I wrote this somewhere": it searches EVERY project in the store. Each hit then carries
     the `project` it belongs to, so a cross-project answer says where it came from. Call `where_am_i()` to see
     which store and scope you are on, and `projects()` to list the scopes present."""
     k = max(1, min(int(k), _MAX_K))
     _require_trust_root(trusted_only)
+    if project_only and (all_projects or _PROJECT is None):
+        raise ValueError("project_only needs a server started with --project or INSPEXIMUS_PROJECT, and it "
+                         "contradicts all_projects=True")
     if resolve_conflicts is None:                     # env default: INSPEXIMUS_READ_RESOLVER=1 turns it on server-wide
         resolve_conflicts = _envpolicy.raw("INSPEXIMUS_READ_RESOLVER", "0").strip() == "1"
     hits = _MEM.recall(query, k=k, mmr=mmr, trusted_only=trusted_only,
                        user_id=user_id, agent_id=agent_id, session_id=session_id, rerank_by=rerank_by,
                        resolve_conflicts=resolve_conflicts, with_warrant=with_warrant,
-                       project=None if all_projects else _PROJECT,
+                       project=None if all_projects else _PROJECT, project_only=project_only,
                        include_quarantined=include_quarantined, include_archive=include_archive) or []
     if not hits and _PATH and not os.path.exists(str(_PATH)):
         # NO STORE YET IS NOT AN EMPTY MEMORY (3.15.3). The store file does not exist, so nothing has ever
@@ -1520,7 +1530,7 @@ def check_conflict(text: str, key: str | None = None, object: str | None = None)
     similar memory. Returns the conflicting records (empty list = clean) so you can flag or gate the write
     instead of blindly trusting it. A pure duplicate does NOT flag; a contradiction that merely looks like a
     duplicate does. Detects, never writes — call remember() yourself once you decide."""
-    return _MEM.check_conflict(text, key=key, object=object)
+    return _MEM.check_conflict(text, key=key, object=object, project=_PROJECT)
 
 
 @mcp.tool()
@@ -1536,7 +1546,7 @@ def verify_claim(text: str, key: str | None = None, object: str | None = None) -
     saying "allergic to shellfish" verdicted the claim "allergic to peanuts" as 'supported'. Pass `key` and
     `object` when you have them — that is the decidable path. Supersession-aware, so it catches a corrected
     fact re-surfacing in the reply — the case a write-gate cannot see. Detects, never writes."""
-    return _MEM.verify_claim(text, key=key, object=object)
+    return _MEM.verify_claim(text, key=key, object=object, project=_key_scope(key))
 
 
 @mcp.tool()
@@ -2226,7 +2236,7 @@ def symbol_status(name: str) -> dict:
     {'symbol','verdict','replacement','reason'} — verdict 'superseded' means a refactor replaced it and
     `replacement` is what to use instead (do NOT resurrect `name`); 'active' means no recorded deprecation."""
     from .code_guard import symbol_status as _st
-    return _st(_MEM, name)
+    return _st(_MEM, name, project=_PROJECT)
 
 
 @mcp.tool()
@@ -2237,7 +2247,7 @@ def check_code(code: str) -> list[dict]:
     occurrences}] for each deprecated symbol the code still uses (empty = clean) so you can rewrite before
     emitting. Powered by keyed supersession — records come from deprecate_symbol."""
     from .code_guard import check_code as _cc
-    return _cc(_MEM, code)
+    return _cc(_MEM, code, project=_PROJECT)
 
 
 @mcp.tool()
@@ -3135,10 +3145,19 @@ def erasure_certificate(request_id: str = "", expected_pubkey: str = "") -> dict
     return _MEM.erasure_certificate(request_id=request_id or None, expected_pubkey=_pin(expected_pubkey))
 
 
+def _key_scope(key) -> "str | None":
+    """The project a read by `key` answers for: this server's own when it (or an unstamped record) holds the key,
+    else None, so a key only another project uses is still found, as `recall(all_projects=True)` finds it."""
+    if not key or _PROJECT is None:
+        return None
+    from .core import _in_project
+    return _PROJECT if any(r.get("key") == key and _in_project(r, _PROJECT) for r in _MEM.items) else None
+
+
 @mcp.tool()
 def history(key: str, include_quarantined: bool = False) -> dict:
     """The full validity timeline for `key`: every value it has held, in event-time order — the audit trail a plain
-    vector store cannot produce. Read-only. A quarantined version keeps its row with its text and value withheld,
+    vector store cannot produce. Every project's values are listed and each row names its `project`. Read-only. A quarantined version keeps its row with its text and value withheld,
     unless `include_quarantined` is set."""
     return _withhold_quarantined({"key": key, "history": _MEM.history(key)}, include_quarantined)
 
@@ -3168,7 +3187,7 @@ def provenance(key: str = "", id: str = "", include_quarantined: bool = False) -
     write receipt committed at write time (so a later relabel is loud). Pass `key` (the fact, across all its
     values) or `id` (one record). Read-only; the returned `limits` state honestly what this does NOT prove. A
     quarantined record's text and value are withheld, unless `include_quarantined` is set."""
-    return _withhold_quarantined(_MEM.provenance(key=key or None, id=id or None), include_quarantined)
+    return _withhold_quarantined(_MEM.provenance(key=key or None, id=id or None, project=_key_scope(key)), include_quarantined)
 
 
 @mcp.tool()
@@ -3176,7 +3195,8 @@ def as_of(key: str, when: float, as_recorded: float = 0.0, include_quarantined: 
     """POINT-IN-TIME (bitemporal) query: the value that was CURRENT for `key` at event-time `when` (UTC epoch
     seconds), optionally as the store KNEW it at record-time `as_recorded`. 'What did we believe about X on date D.'
     A quarantined record's text and value are withheld, unless `include_quarantined` is set."""
-    return _withhold_quarantined({"key": key, "when": when, "value": _MEM.as_of(key, when, as_recorded=as_recorded or None)},
+    return _withhold_quarantined({"key": key, "when": when, "value": _MEM.as_of(key, when, as_recorded=as_recorded or None,
+                                                                       project=_key_scope(key))},
                                  include_quarantined)
 
 
@@ -3343,8 +3363,9 @@ def retire_key(key: str, reason: str, source: str = "") -> dict:
     when a key no longer applies (moved, renamed, withdrawn). A `remember` with a placeholder value
     would do the opposite: it leaves a new ACTIVE value standing. Returns {key, retired, ids, reason,
     status, policy}: the records read `status: "superseded"` with `meta.superseded_by_policy: "retired"`;
-    there is no `retired` status to filter on."""
-    return _MEM.retire(key, reason, source={"doc": source} if source else None)
+    there is no `retired` status to filter on. When this server runs with a PROJECT scope, only that project's
+    value (and an unstamped one) ends; `still_active_in_projects` names the other projects that hold the key."""
+    return _MEM.retire(key, reason, source={"doc": source} if source else None, project=_PROJECT)
 
 
 @mcp.tool()

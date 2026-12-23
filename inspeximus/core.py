@@ -3452,6 +3452,39 @@ class UnresolvedLineage(ValueError):
 
 
 
+def _project_of(rec) -> "str | None":
+    """The project a record was written for, or None for an unstamped (global) record."""
+    m = rec.get("meta")
+    return m.get("project") if isinstance(m, dict) else None
+
+
+def _in_project(rec, project: "str | None") -> bool:
+    """Does a lookup made for `project` see `rec`? Its own records and the unstamped ones; None sees every project."""
+    return project is None or _project_of(rec) in (None, str(project))
+
+
+def _projects_collide(a, b) -> bool:
+    """May two records with one key supersede each other? Not when each names a DIFFERENT project.
+
+    The same wildcard rule `recall(project=...)` reads by: an unstamped record belongs to every project, so it
+    collides with all of them, and a store that never names a project behaves as before."""
+    pa, pb = _project_of(a), _project_of(b)
+    return pa is None or pb is None or pa == pb
+
+
+def _project_groups(rows) -> list:
+    """Split one key's rows into the sets that share a current value: one per named project, each with the
+    unstamped rows. A key used by fewer than two projects is one group, unchanged."""
+    groups: dict = {p: [] for p in map(_project_of, rows) if p is not None}
+    if len(groups) < 2:
+        return [rows]
+    for r in rows:                             # one pass: a key held by many projects stays linear
+        p = _project_of(r)
+        for g in (groups.values() if p is None else (groups[p],)):
+            g.append(r)
+    return list(groups.values())
+
+
 #: Each deciding operation's own body, without the lock and the sync, captured when the class is built.
 #: Read by name from here, never through `Inspeximus.<name>.__wrapped__`: a caller or a test that replaces
 #: the method on the class (the demo's controls do, on purpose) would otherwise break the operation it
@@ -4769,8 +4802,10 @@ class Inspeximus:
         # AUTHORIZED-REVERT GATE: a reaffirm write is the one path that restores a superseded value past the
         # echo guard, so when an authority is configured it needs the same capability as revert() — else the
         # content path could just call remember(reaffirm=True) directly. A bad/missing capability is loud.
-        if reaffirm and (self.revert_authority is not None or self.revert_pubkey is not None)                 and capability is not _SANCTIONED and not self._revert_authorized(key, capability):
-            raise PermissionError("reaffirm/revert requires a valid capability (revert authority is set)")
+        if reaffirm and (self.revert_authority is not None or self.revert_pubkey is not None)                 and capability is not _SANCTIONED and not self._revert_authorized(key, capability, project):
+            _held = self._ambiguous_projects(key, project)
+            raise PermissionError("reaffirm/revert requires a valid capability (revert authority is set)" + (
+                "; several projects hold this key, pass project= (%s)" % ", ".join(_held) if _held else ""))
         # ORIGIN ATTESTATION (OPT-IN): bind this claim to a source's VERIFIED KEY. attestation is
         # (pubkey_hex, sig_hex) or {"pubkey":..., "sig":...}; the signature (from inspeximus.attest(text, sk,
         # source_doc)) must verify over the same claim+canonical-source message, else the write is REJECTED
@@ -4843,7 +4878,7 @@ class Inspeximus:
                 # A record the guards retired on arrival never stood, so it is not a value this write
                 # followed: the same exclusion `_route_chain` applies, plus the authority rejection,
                 # which marks `rejected_authority` and no blocked flag.
-                _prev = [r for r in self.items if r is not rec and r.get("key") == key
+                _prev = [r for r in self.items if r is not rec and r.get("key") == key and _projects_collide(r, rec)
                          and r.get("tenant") == rec.get("tenant")
                          and not ((r.get("meta") or {}).get("echo_blocked")
                                   or (r.get("meta") or {}).get("objectless_blocked")
@@ -5514,12 +5549,15 @@ class Inspeximus:
         for ck in [ck for ck in list(l1) if ck[2] == key]:
             l1.pop(ck, None)
 
-    def current(self, key: str) -> "dict | None":
+    def current(self, key: str, project: "str | None" = None) -> "dict | None":
         """The record this handle currently serves for `key`, or None: the active record with the
         latest `valid_from`, in this handle's tenant and agent scope. The L1 answers repeat reads.
 
+        `project` names whose value is asked for when several projects use one key: that project's records and
+        the unstamped ones. Without it the latest of all is returned.
+
         WHAT THE CACHE KEY IS, because this is where an L1 would leak. Entries are keyed by
-        (tenant, agent, key), so a hit primed by `as_agent("alice")` is never served to
+        (tenant, agent, key, project), so a hit primed by `as_agent("alice")` is never served to
         `as_agent("bob")`: bob's first read misses, scans bob's own scoped view, and caches under
         bob's key, which holds only what `can_read` let through. A grant or revocation is a keyed
         write on the access-control prefix and drops the whole cache. A hit is re-validated against
@@ -5543,7 +5581,7 @@ class Inspeximus:
                     self.refresh()                    # one stat when the file has not moved
                 except Exception:                     # noqa: BLE001 -- a read must not raise on a stat
                     pass
-        ck = (self.tenant, getattr(self, "agent", None), key)
+        ck = (self.tenant, getattr(self, "agent", None), key, project)
         l1 = self._l1
         rec = l1.get(ck)
         if rec is not None and rec.get("status") == "active" and rec.get("key") == key:
@@ -5558,7 +5596,7 @@ class Inspeximus:
         self._l1_misses += 1
         best = None
         for r in self.items:                          # SCOPED: tenant first, then the read grants
-            if r.get("key") == key and r.get("status") == "active":
+            if r.get("key") == key and r.get("status") == "active" and _in_project(r, project):
                 if best is None or r.get("valid_from", r.get("ts", 0)) > best.get("valid_from", best.get("ts", 0)):
                     best = r
         if best is not None and self._l1_max:
@@ -9023,6 +9061,11 @@ class Inspeximus:
         correction wins the bi-temporal comparison permanently, and only finiteness is checked. Bound it
         yourself if callers are untrusted.
 
+        ONE KEY, TWO PROJECTS (3.28.0). Records stamped for different projects never retire each other: each
+        project keeps its own current value, its own echo history and its own incumbents. Before this, "deploy is
+        approved" in one project was retired by "deploy is refused" in another, and a recall scoped to the first
+        then returned nothing. An unstamped record is global and still collides with every project.
+
         ECHO GUARD (self.echo_guard, default ON since 1.87.0): before the normal path, if the incoming rec asserts an
         OBJECT that has ALREADY been superseded for this key AND differs from the current active value, it
         is a restatement-of-superseded (an echo) — retire the incoming rec stale-on-arrival and keep the
@@ -9117,25 +9160,31 @@ class Inspeximus:
                  else self.items)
         if self.echo_guard and not reaffirm:
             new_sig = self._obj_sig(rec)
-            same_key = [r for r in _pool if r is not rec and r.get("key") == k and r.get("tenant") == tv]
-            active = [r for r in same_key if r.get("status") == "active"]
+            same_key = [r for r in _pool if r is not rec and r.get("key") == k and r.get("tenant") == tv
+                        and _projects_collide(r, rec)]
+            # EACH PROJECT'S LEDGER ON ITS OWN (3.28.0). An unstamped write can retire every project's value, so it has
+            # to pass every project's guard: read together, a value current in one project hid that it was stale in another.
+            _ledgers = [[r for r in g if r.get("status") == "active"] for g in _project_groups(same_key)]
+            _valued = [g for g in _ledgers if any(r.get("object") is not None for r in g)]
             # OBJECT-LESS CLOBBER GUARD: on a key managed with explicit objects (a value ledger), a keyed
             # write carrying NO object cannot displace an object-bearing value — measured hole: a value-free
             # reversion utterance ("go back to the old one") keyed onto the ledger superseded the real value
             # with junk text (revert_by_reference_probe.py, B2 resistance 0.00 -> 1.00 with this guard).
             # Changing a ledgered value requires an explicit object, reaffirm=True, or revert(). Keys that
             # never used explicit objects (text-fallback legacy) are unaffected.
-            if rec.get("object") is None and any(r.get("object") is not None for r in active):
+            if rec.get("object") is None and _valued:
                 # A VERBATIM RESTATEMENT IS NOT A CLOBBER. Measured 2026-09-21 on the Crew OS store: a
                 # keyed write repeating the current text exactly, differing only in `derived_from`, was
                 # retired here, so lineage could not be added to an existing record and the caller had
                 # to change the text to get it through. The guard exists to stop junk text displacing a
                 # ledgered value; the same text cannot displace anything. The write inherits the value
                 # it restates and goes on to ordinary supersession, so the metadata lands.
-                _same = [r for r in active if r.get("object") is not None and r.get("text") == rec.get("text")]
-                if _same:
+                _same = [next((r for r in g if r.get("object") is not None and r.get("text") == rec.get("text")), None)
+                         for g in _valued]
+                if all(_same):
                     rec["object"] = _same[0]["object"]
                 else:
+                    active = _valued[_same.index(None)]
                     rec["status"] = "superseded"
                     self._touch(rec)               # retired stale-on-arrival
                     rec["superseded_ts"] = time.time()
@@ -9154,9 +9203,10 @@ class Inspeximus:
                                  "reaffirm=True, or use revert()."),
                     }
                     return _retired
-            superseded_sigs = {self._obj_sig(r) for r in same_key if r.get("status") == "superseded"}
-            if (active and new_sig in superseded_sigs
-                    and all(self._obj_sig(a) != new_sig for a in active)):
+            active = next((live for live, g in zip(_ledgers, _project_groups(same_key))
+                           if live and all(self._obj_sig(a) != new_sig for a in live)
+                           and any(r.get("status") == "superseded" and self._obj_sig(r) == new_sig for r in g)), None)
+            if active:
                 rec["status"] = "superseded"
                 self._touch(rec)           # the echo is retired on arrival
                 rec["superseded_ts"] = time.time()
@@ -9193,7 +9243,7 @@ class Inspeximus:
             if a_new is not None:
                 _incumbents = [(self._effective_authority(r), r) for r in _pool
                                if r is not rec and r.get("status") == "active"
-                               and r.get("key") == k and r.get("tenant") == tv]
+                               and r.get("key") == k and r.get("tenant") == tv and _projects_collide(r, rec)]
                 _declared = [(a, r) for a, r in _incumbents if a is not None]
                 if _declared:
                     a_cur, r_cur = max(_declared, key=lambda ar: ar[0])
@@ -9221,6 +9271,8 @@ class Inspeximus:
         for r in _pool:
             if r is rec or r.get("status") != "active" or r.get("key") != k or r.get("tenant") != tv:
                 continue
+            if not _projects_collide(r, rec):
+                continue                       # another project's value for the same key: both stay current
             # A RESTATEMENT IS NOT A SUPERSESSION. Last-write-wins used to retire any active same-key
             # record, including one asserting the SAME value, so "your title is Senior Data Analyst"
             # retired the sentence it agrees with and each key kept exactly one active record no matter
@@ -9379,7 +9431,7 @@ class Inspeximus:
             if key is not None and ck != str(key):
                 continue
             cur = next((a for a in self.items if a.get("key") == ck and a.get("status") == "active"
-                        and a.get("tenant") == r.get("tenant")), None)
+                        and a.get("tenant") == r.get("tenant") and _projects_collide(a, r)), None)
             out.append({"id": r["id"], "candidate_key": ck, "object": r.get("object"),
                         "text": r.get("text"), "identity_confidence": r.get("identity_confidence"),
                         "current": ({"id": cur["id"], "object": cur.get("object"), "text": cur.get("text")}
@@ -9399,7 +9451,7 @@ class Inspeximus:
             raise KeyError(f"no candidate with id {cid}")     # tenant isolation
         ck = rec.get("candidate_key")
         if (self.revert_authority is not None or self.revert_pubkey is not None) \
-                and capability is not _SANCTIONED and not self._revert_authorized(ck, capability):
+                and capability is not _SANCTIONED and not self._revert_authorized(ck, capability, _project_of(rec)):
             raise PermissionError("promote_candidate requires a valid capability (revert authority is set)")
         before = [r["id"] for r in self.items if r.get("key") == ck and r.get("status") == "active"
                   and r.get("tenant") == rec.get("tenant")]
@@ -9435,10 +9487,10 @@ class Inspeximus:
         self._save(force=True)
         return {"discarded": cid}
 
-    def _current_active(self, key: str):
+    def _current_active(self, key: str, project: "str | None" = None):
         tv = self.tenant
         return next((r for r in self.items if r.get("key") == str(key) and r.get("status") == "active"
-                     and (tv is None or r.get("tenant") == tv)), None)
+                     and (tv is None or r.get("tenant") == tv) and _in_project(r, project)), None)
 
     def _current_active_index(self) -> dict:
         """`_current_active` for every key at once: key -> the record it would return, in one pass.
@@ -9466,13 +9518,13 @@ class Inspeximus:
     def _as_list(x):
         return list(x) if isinstance(x, (list, tuple, set)) else [x]
 
-    def support_challenge_for(self, key: str, toward) -> str:
+    def support_challenge_for(self, key: str, toward, project: "str | None" = None) -> str:
         """The exact message an attesting source signs to corroborate an observe() contradiction of `key`'s
         current value toward `toward` (None = value-obscuring revert). Mirrors revert_challenge: it binds the
         CURRENT active record id and the tenant, so a captured signature cannot be replayed after the value
         legitimately changes and changes back (cross-time) or across tenants sharing one allowlist. Surface this
         to the signer; sign_support() signs it."""
-        cur = self._current_active(key)
+        cur = self._current_active(key, project)
         cur_id = cur["id"] if cur else ""
         return "support:" + _sha256_hex(_canon({
             "key": str(key), "toward": (toward if toward is not None else "__revert__"),
@@ -9492,13 +9544,13 @@ class Inspeximus:
         except Exception:
             return False
 
-    def _verified_support_classes(self, support, key, toward) -> set:
+    def _verified_support_classes(self, support, key, toward, project: "str | None" = None) -> set:
         """The set of DISTINCT PROVENANCE CLASSES that validly signed THIS contradiction (bound to the current
         record + tenant). Self-minted keys/strings count zero (Sybil resistance relative to the allowlist), and
         keys declared to share a class collapse to one — so the threshold counts independent-ish SOURCES, not raw
         keys. Items are (pubkey_hex, sig_hex). Honest limit: 'class' is a DECLARED grouping by whoever curates
         the allowlist; the store enforces it but cannot verify two classes are truly causally independent."""
-        challenge = self.support_challenge_for(key, toward)
+        challenge = self.support_challenge_for(key, toward, project)
         out = set()
         for item in self._as_list(support):
             if isinstance(item, (tuple, list)) and len(item) == 2:
@@ -9652,7 +9704,7 @@ class Inspeximus:
         return out
 
     def observe(self, text: str, key: str, object: str | None = None, support=None,
-                meta: dict | None = None) -> dict:
+                meta: dict | None = None, project: "str | None" = None) -> dict:
         """READ-PATH contradiction check (marintkael's mirror of the Fellegi-Sunter clerical-review band, r/RAG
         2026-07-16). Ingest an OBSERVATION (evidence, NOT an authoritative write) about `key` that CONTRADICTS the
         current high-confidence settled value. It NEVER writes an authoritative value — it can only REOPEN a
@@ -9678,7 +9730,7 @@ class Inspeximus:
           reopen_corroboration observations. Kept byte-identical for existing callers.
 
         Returns {reopened, key, pending, need, surfaced_prior, review_id, ...}."""
-        cur = self._current_active(key)
+        cur = self._current_active(key, project)
         if cur is None:
             return {"reopened": False, "key": str(key), "pending": 0, "need": self.reopen_corroboration,
                     "surfaced_prior": None, "review_id": None, "no_current": True}
@@ -9691,7 +9743,7 @@ class Inspeximus:
         if agrees:
             if support is not None:                     # an agreeing observation's grounds are now 'seen'
                 seen = set(m.get("_support_seen", []))
-                now = (self._verified_support_classes(support, key, object) if self.support_authorities is not None
+                now = (self._verified_support_classes(support, key, object, project) if self.support_authorities is not None
                        else {self._support_sig(s) for s in self._as_list(support)})
                 m["_support_seen"] = list(seen | now)
                 self._save(force=True)
@@ -9703,7 +9755,7 @@ class Inspeximus:
             # support_challenge(key, toward) corroborates; the fabricated-grounds attack moves from 'mint two
             # strings' to 'forge two signatures under keys you do not hold'.
             seen = set(m.get("_support_seen", []))
-            verified = self._verified_support_classes(support, key, object)
+            verified = self._verified_support_classes(support, key, object, project)
             novel = verified - seen
             m["_support_seen"] = list(seen | verified)
             if not novel:
@@ -9754,7 +9806,7 @@ class Inspeximus:
     def _latest_superseded_object(self, key: str, cur: dict):
         tv = cur.get("tenant")
         sup = [r for r in self.items if r.get("key") == str(key) and r.get("status") == "superseded"
-               and r.get("tenant") == tv and self._obj_sig(r) != self._obj_sig(cur)]
+               and r.get("tenant") == tv and _projects_collide(r, cur) and self._obj_sig(r) != self._obj_sig(cur)]
         sup.sort(key=lambda r: r.get("superseded_ts", r.get("ts", 0)))
         return sup[-1].get("object") if sup else None
 
@@ -9847,7 +9899,7 @@ class Inspeximus:
         the detection carried. The queue still reads the live flag, so it empties as before; the history of
         why it was ever non-empty stays.
 
-        `project` stamps the record `reaffirm_prior` writes, as `remember(project=...)` does."""
+        `reaffirm_prior` writes into the project of the reopened record; `project` stamps it when that record has none."""
         rec = next((r for r in self.items if r["id"] == rid and r.get("reopened")
                     and r.get("status") == "active"), None)
         if rec is None:
@@ -9879,7 +9931,7 @@ class Inspeximus:
             # revert: a call site the store owns, where the parent is known rather than inferred.
             new_id = self.remember(f"the {key} is {prior}", key=key, object=prior, reaffirm=True,
                                    capability=capability, derived_from=[rid], meta=_meta,
-                                   agent_id=agent_id, project=project)
+                                   agent_id=agent_id, project=_project_of(rec) or project)
             return {"resolved": rid, "decision": "reaffirm_prior", "key": key, "reaffirmed_object": prior,
                     "new_id": new_id}
         raise ValueError("decision must be 'keep_current' or 'reaffirm_prior'")
@@ -12280,7 +12332,9 @@ class Inspeximus:
             if r.get("key") and r.get("status") == "active":
                 by_key.setdefault((r.get("tenant"), r["key"]), []).append(r)
         demoted = 0
-        for (_tenant, _key), rows in by_key.items():
+        # ONE GROUP PER PROJECT (3.28.0), the rule `_supersede_by_key` applies on write: without it a reload or an
+        # import would retire the value a second project holds under the same key.
+        for rows in [g for rs in by_key.values() for g in _project_groups(rs)]:
             if len(rows) < 2:
                 continue
             rows.sort(key=lambda r: r.get("ts", 0.0))
@@ -12288,6 +12342,8 @@ class Inspeximus:
             for r in rows[:-1]:
                 if Inspeximus._obj_sig(r) == newest_sig:
                     continue                      # a restatement of the same value, kept by design
+                if r.get("status") != "active":
+                    continue                      # an unstamped row, already retired in another project's group
                 r["status"] = "superseded"
                 self._touch(r)
                 r.setdefault("meta", {})["superseded_by_policy"] = policy
@@ -14400,7 +14456,7 @@ class Inspeximus:
                          if undetermined else "")}
 
     @_decides(save=True)
-    def retire(self, key: str, reason: str, source=None) -> dict:
+    def retire(self, key: str, reason: str, source=None, project: "str | None" = None) -> dict:
         """End `key` with NO replacement: every active record for it in this handle's scope becomes
         `superseded`, with the reason on the record and declared in the receipt chain, and nothing
         new is written. `current(key)` answers None, `recall` hides it, `history(key)` keeps every
@@ -14418,6 +14474,8 @@ class Inspeximus:
         `meta.retired_reason`, and the absence of a newer record. The receipt is the same
         amendment every legitimate retirement path emits, so `verify_writes()` reads it as declared,
         not hidden.
+
+        `project` ends the key for that project (and any unstamped value); without it, for every project.
 
         `reason` is required: an ended key with no reason is the ambiguity this call exists to
         remove. `source` (same shape as on `remember`) records who or what ended it. Access-control
@@ -14439,7 +14497,8 @@ class Inspeximus:
         if k.startswith(_ACL_PREFIX):
             raise ValueError("access-control keys are ended with revoke(), not retire()")
         src = Inspeximus._check_source(source) if source is not None else None
-        targets = [r for r in self.items if r.get("key") == k and r.get("status") == "active"]
+        targets = [r for r in self.items if r.get("key") == k and r.get("status") == "active"
+                   and _in_project(r, project)]
         now = time.time()
         ids = []
         for r in targets:
@@ -14458,12 +14517,15 @@ class Inspeximus:
             self._l1_drop_key(k)
             self._mat = None; self._mat_built_n = -1        # status change alters the recall pool
             self._save(force=True)
+        elsewhere = sorted({_project_of(r) for r in self.items if r.get("key") == k and r.get("status") == "active"}
+                           - {None}) if project is not None else []
         # The status the records now carry, said at the call (3.5.1): a reader who filters on
         # `status == "retired"` finds nothing, because there is no such status; the filter is
         # `meta.superseded_by_policy == "retired"`. Measured on the Crew OS store 2026-09-21: an
         # audit reported `retired: 0` over four keys this call had just ended.
         return {"key": k, "retired": len(ids), "ids": sorted(ids), "reason": why[:500],
                 "status": "superseded", "policy": "retired",
+                **({"still_active_in_projects": elsewhere} if elsewhere else {}),
                 # 3.5.2: the same verdict a write gets; a retirement that did not reach disk is
                 # still in memory and flush() retries it.
                 "persisted": self._persist_error is None,
@@ -14540,11 +14602,26 @@ class Inspeximus:
         if not k:
             return {"rederived": 0, "skipped": len(flagged), "ids": [],
                     "note": "no key resolvable from the retracted lineage; pass key="}
-        old_v = str((root or {}).get("object") or "")
-        cur_id = self._current_active_id(k)
-        cur = next((r for r in self.items if r["id"] == cur_id), None)
-        new_v = str((cur or {}).get("object") or "")
-        if not cur or not new_v or new_v == old_v:
+        roots = [r for r in flagged if r.get("key") == k]
+        _several = len({_project_of(r) for r in roots} - {None}) > 1
+
+        def _correction(rt):
+            """(old value, id of the current record, new value) for one root, or None: no correction written."""
+            old = str((rt or {}).get("object") or "")
+            cid = self._current_active_id(k, _project_of(rt) if rt else None)
+            new = str((next((x for x in self.items if x["id"] == cid), None) or {}).get("object") or "")
+            return (old, cid, new) if cid and new and new != old else None
+
+        def _root_of(r):
+            """The root a derived fact follows. Two projects may correct one key differently (3.28.0): the parent the
+            fact declares decides, then its project; a fact that matches neither is not guessed."""
+            if not _several:
+                return root
+            own = [x for x in roots if x["id"] in (r.get("derived_from") or [])] or \
+                  [x for x in roots if _project_of(r) is not None and _project_of(x) == _project_of(r)]
+            return own[0] if own else None
+        _found = [f for f in map(_correction, roots if _several else [root]) if f]
+        if not _found:
             return {"rederived": 0, "skipped": len(flagged), "ids": [],
                     "note": "no corrected current value for the key — write the correction first"}
         if rewrite is None:
@@ -14552,12 +14629,19 @@ class Inspeximus:
                 if old and old.lower() in (text or "").lower():
                     return re.sub(re.escape(old), new, text, flags=re.IGNORECASE)
                 return None                       # paraphrase: needs a caller-supplied (LLM) rewrite; skip
+        old_v, _, new_v = _found[0]
         done, skipped, ids, failed = 0, 0, [], []
         for r in flagged:
             if r.get("key"):                      # the root itself is replaced by the correction, not rederived
                 continue
+            _rt = _root_of(r)
+            _fix = _correction(_rt) if (_rt is not None or not _several) else None
+            if _fix is None:
+                skipped += 1
+                continue
+            _old, cur_id, _new = _fix
             try:
-                nt = rewrite(r.get("text", ""), old_v, new_v)
+                nt = rewrite(r.get("text", ""), _old, _new)
             except Exception as e:
                 # A rewriter that RAISED is not the same as a fact that could not be rewritten. Folding both
                 # into `skipped` told the caller "paraphrased, nothing to do" when their LLM was down, and
@@ -14568,7 +14652,8 @@ class Inspeximus:
                 skipped += 1
                 continue
             rid = self.remember(nt, tags=r.get("tags"), value=r.get("value", 1.0), mtype=r.get("mtype"),
-                                derived_from=[cur_id, r["id"]], meta={"rederived_from": r["id"]})
+                                derived_from=[cur_id, r["id"]], meta={"rederived_from": r["id"]},
+                                project=_project_of(r))
             r.setdefault("meta", {})["rederived_to"] = rid
             done += 1
             ids.append(rid)
@@ -14580,33 +14665,47 @@ class Inspeximus:
             out["failed"] = failed          # the rewriter raised on these -- retryable, unlike `skipped`
         return out
 
-    def _current_active_id(self, key: str) -> str:
+    def _current_active_id(self, key: str, project: "str | None" = None) -> str:
         """id of the record currently CURRENT for `key` (the thing a revert would undo), or "" if none.
         The capability binds to this so a captured authorization cannot be REPLAYED after the state moves
         or RETARGETED to another key."""
-        act = [r for r in self.items if r.get("key") == key and r.get("status") == "active"]
+        act = [r for r in self.items if r.get("key") == key and r.get("status") == "active"
+               and _in_project(r, project)]
         if not act:
             return ""
         return _latest_written(act)["id"]
 
-    def revert_challenge(self, key: str) -> str:
+    def revert_challenge(self, key: str, project: "str | None" = None) -> str:
         """The exact message a revert authorization must be issued over: "revert:{key}:{current_active_id}".
         The principal signs THIS (out of band) to authorize undoing the current value of `key`. Surfaced so an
         asymmetric holder (who only has the private key, not the store) knows what to sign; route() also
         returns it on an authorization_required result."""
-        return "revert:" + key + ":" + self._current_active_id(key)
+        return "revert:" + key + ":" + self._current_active_id(key, project)
 
-    def revert_capability(self, key: str) -> str:
+    def revert_capability(self, key: str, project: "str | None" = None) -> str:
         """SYMMETRIC mint (needs `revert_authority`, the harness-held secret): HMAC(secret, challenge). Defends
         the CONTENT path (text can't mint it) but the harness holding the secret can — for a store whose own box
         must not be trusted to mint, use `revert_pubkey` + module-level sign_revert() instead (only the off-box
         private key signs, the store only verifies)."""
         if self.revert_authority is None:
             raise RuntimeError("no revert_authority set (symmetric mint); use revert_pubkey for asymmetric")
-        return hmac.new(self.revert_authority.encode(), self.revert_challenge(key).encode(),
+        return hmac.new(self.revert_authority.encode(), self.revert_challenge(key, project).encode(),
                         hashlib.sha256).hexdigest()
 
-    def _revert_authorized(self, key: str, capability: str | None) -> bool:
+    def _ambiguous_projects(self, key: str, project: "str | None" = None) -> list:
+        """The projects that each hold a current value for `key`, when the call names none and there are several."""
+        if project is not None:
+            return []
+        held = sorted({_project_of(r) for r in self._tenant_rows()
+                       if r.get("key") == key and r.get("status") == "active"} - {None})
+        return held if len(held) > 1 else []
+
+    @staticmethod
+    def _ambiguous_answer(held: list) -> dict:
+        return {"reason": "ambiguous_project", "projects": held,
+                "note": "several projects hold a current value for this key; pass project="}
+
+    def _revert_authorized(self, key: str, capability: str | None, project: "str | None" = None) -> bool:
         """True if this restore is allowed. No authority configured -> always (legacy). Symmetric
         (revert_authority) -> capability must equal revert_capability(key) (constant-time). Asymmetric
         (revert_pubkey) -> capability is an Ed25519 signature (hex) by the principal's key over
@@ -14616,16 +14715,20 @@ class Inspeximus:
             return True
         if not capability:
             return False
+        # A CHALLENGE NAMES ONE RECORD. When several projects hold a value and the call names none, the action would
+        # reach records the capability never named, so it is refused (3.28.0).
+        if self._ambiguous_projects(key, project):
+            return False
         if self.revert_pubkey is not None:
             if not _HAVE_ED:
                 raise RuntimeError("verifying a revert signature needs the `cryptography` package")
             try:
                 _Ed25519PK.from_public_bytes(bytes.fromhex(self.revert_pubkey)).verify(
-                    bytes.fromhex(capability), self.revert_challenge(key).encode())
+                    bytes.fromhex(capability), self.revert_challenge(key, project).encode())
                 return True
             except Exception:
                 return False
-        return hmac.compare_digest(self.revert_capability(key), capability)
+        return hmac.compare_digest(self.revert_capability(key, project), capability)
 
     @_decides(save=True)
     def revert(self, key: str, capability: str | None = None, reason: str | None = None,
@@ -14660,12 +14763,25 @@ class Inspeximus:
 
         `project` stamps the restored record like `remember(project=...)` does. The revert writes a NEW
         record, and an unstamped record is global, so a caller working inside a project scope passes its
-        scope here or the restored value becomes visible from every project."""
-        if not self._revert_authorized(key, capability):
+        scope here or the restored value becomes visible from every project. It also selects WHOSE value is
+        reverted: when several projects hold a current value for `key`, a call without `project` changes
+        nothing and returns {"ok": False, "reason": "ambiguous_project", "projects": [...]}."""
+        # WHOSE VALUE? With one current value per project, "the old one" names nothing until the caller says which
+        # project. Taking the newest would restore a global record that retires every project's value.
+        _held_by = self._ambiguous_projects(key, project)
+        if _held_by:
+            return {"ok": False, **self._ambiguous_answer(_held_by)}
+        if not self._revert_authorized(key, capability, project):
             return {"ok": False, "reason": "authorization_required",
-                    "challenge": self.revert_challenge(key)}
-        same_key = [r for r in self._tenant_rows() if r.get("key") == key]
+                    "challenge": self.revert_challenge(key, project)}
+        same_key = [r for r in self._tenant_rows() if r.get("key") == key and _in_project(r, project)]
         active = [r for r in same_key if r.get("status") == "active"]
+        if not active and project is not None:
+            _others = sorted({_project_of(r) for r in self._tenant_rows()
+                              if r.get("key") == key and r.get("status") == "active"} - {None})
+            if _others:
+                return {"ok": False, "reason": "held_by_another_project", "projects": _others,
+                        "note": "this project has no current value for the key; pass project= to revert another's"}
         if not active:
             return {"ok": False, "reason": "no active record for key"}
         cur = _latest_written(active)
@@ -14716,23 +14832,25 @@ class Inspeximus:
     # ones, replay window stays 1. (In-process the stream IS the call order; multi-actor fairness is the
     # caller's scheduling duty — an unfair writer-priority scheduler can still tail-latency the reverter.)
 
-    def revert_intent(self, key: str, nonce: str | None = None) -> str:
+    def revert_intent(self, key: str, nonce: str | None = None, project: "str | None" = None) -> str:
         """Mint point for a RELATIVE in-stream revert: "revert:{key}@{base_id}#{nonce}". The principal signs
         THIS string (sign_revert / HMAC); base = the active id now, so the precondition travels inside the
-        signed command instead of being re-derived at redeem time."""
+        signed command instead of being re-derived at redeem time. `project` binds that project's value; without it
+        the base is the latest value of any project, and the revert lands in the project of the record it names."""
         nonce = nonce or hashlib.sha256(os.urandom(16)).hexdigest()[:16]
-        return "revert:" + key + "@" + self._current_active_id(key) + "#" + nonce
+        return "revert:" + key + "@" + self._current_active_id(key, project) + "#" + nonce
 
-    def restore_intent(self, key: str, target: str, nonce: str | None = None) -> str:
+    def restore_intent(self, key: str, target: str, nonce: str | None = None, project: "str | None" = None) -> str:
         """Mint point for an ABSOLUTE in-stream revert to a NAMED historical value: no precondition, so it
         lands regardless of intervening writes — exactly once (the nonce is single-use). ABA-immune (0.7.15,
         jacksonxly): the intent also carries the ID of the specific historical record that held `target` at
         mint time, so it revives THAT instance, never a same-value look-alike re-asserted (or legitimately
         re-killed) in the gap. If no such record exists yet, the id is empty and submit falls back to value
-        resolution (and reports it)."""
+        resolution (and reports it). `project` binds an instance that project held; the restore lands in the
+        project of the record it names."""
         nonce = nonce or hashlib.sha256(os.urandom(16)).hexdigest()[:16]
         held = [r for r in self.items
-                if r.get("key") == key and r.get("object") == str(target)
+                if r.get("key") == key and r.get("object") == str(target) and _in_project(r, project)
                 and not (r.get("meta") or {}).get("echo_blocked")
                 and not (r.get("meta") or {}).get("objectless_blocked")]
         tid = _latest_written(held)["id"] if held else ""
@@ -14781,12 +14899,15 @@ class Inspeximus:
         self._consumed_revert_nonces.add(nonce)
         if m_rel:
             key, base = m_rel.group(1), m_rel.group(2)
-            cur_id = self._current_active_id(key)
+            # THE INTENT NAMES A RECORD, so its project is known: the base is judged against that project's current
+            # value, and the restored value returns to that project (3.28.0).
+            scope = _project_of(next((r for r in self.items if base and r.get("id") == base), {}))
+            cur_id = self._current_active_id(key, scope)
             if base != cur_id:
                 return {"ok": False, "reason": "conflict", "key": key, "base_id": base,
                         "current_id": cur_id,
                         "note": "base moved; a relative revert over a moved base does not deserve to land"}
-            same_key = [r for r in self.items if r.get("key") == key]
+            same_key = [r for r in self.items if r.get("key") == key and _in_project(r, scope)]
             active = [r for r in same_key if r.get("status") == "active"]
             if not active:
                 return {"ok": False, "reason": "no active record for key"}
@@ -14803,11 +14924,13 @@ class Inspeximus:
                                 mtype=tgt.get("mtype"), key=key, object=tgt.get("object"),
                                 reaffirm=True, capability=_SANCTIONED, derived_from=[tgt["id"]],
                                 meta={"revert_of": tgt["id"], "reverted_from": cur["id"],
-                                      "revert_nonce": nonce, "instream": "relative"})
+                                      "revert_nonce": nonce, "instream": "relative"},
+                                project=scope)
             return {"ok": True, "kind": "relative", "restored": rid, "superseded": cur["id"],
                     "reverted_to_object": tgt.get("object")}
         key, target, tid = m_abs.group(1), m_abs.group(2), m_abs.group(3)
-        chain = self._route_chain(key)
+        _rec = next((r for r in self.items if tid and r.get("id") == tid), None)
+        chain = self._route_chain(key, _project_of(_rec or {}))
         # ABA-immune (0.7.15): if the intent carries the id of the specific record it was minted against, that
         # exact instance must still exist and still have held `target` — a re-asserted same-value look-alike is
         # a different id and will NOT satisfy it. Fall back to value resolution only for legacy id-less intents.
@@ -14840,7 +14963,8 @@ class Inspeximus:
                             reaffirm=True, capability=_SANCTIONED,
                             derived_from=([src_rec["id"]] if src_rec else None),
                             meta={"routed": "revert_named_instream", "revert_nonce": nonce,
-                                  "instream": "absolute", "restore_of_id": tid or None})
+                                  "instream": "absolute", "restore_of_id": tid or None},
+                            project=_project_of(src_rec or {}))
         return {"ok": True, "kind": "absolute", "restored": rid, "target": target, "id_bound": id_bound}
 
     # ── the LIVENESS FLOOR (0.7.13, jacksonxly r/RAG): the store owns no-infinite-bypass ─────────
@@ -14855,19 +14979,27 @@ class Inspeximus:
     # caller can break it, it isn't a guarantee, it's a hope" — so the land-now path is the store's, not
     # something every caller re-implements.
 
-    def restore_now(self, key: str, target: str, sign=None, capability: str | None = None) -> dict:
+    def restore_now(self, key: str, target: str, sign=None, capability: str | None = None,
+                    project: "str | None" = None) -> dict:
         """ABSOLUTE revert, atomic: mint + submit with no gap. The absolute path owes the LAND, so this
         lands (exactly once) regardless of intervening writes. `sign(intent)->cap` for the asymmetric
         (revert_pubkey) store; `capability` for the symmetric one; neither for a no-authority store."""
-        intent = self.restore_intent(key, target)
+        _held_by = self._ambiguous_projects(key, project)
+        if _held_by:                                 # refused as revert() refuses it (3.28.0)
+            return {"ok": False, **self._ambiguous_answer(_held_by)}
+        intent = self.restore_intent(key, target, project=project)
         cap = capability if capability is not None else (sign(intent) if sign else None)
         return self.submit_revert(intent, cap)
 
-    def revert_now(self, key: str, sign=None, capability: str | None = None) -> dict:
+    def revert_now(self, key: str, sign=None, capability: str | None = None,
+                    project: "str | None" = None) -> dict:
         """RELATIVE revert, atomic: mint + submit with zero gap, so the only failure is a genuine
         same-instant conflict (the value already moved), never a bypass/starvation from writes sneaking
         into the mint->submit window. The relative path owes FAIRNESS: evaluated now, lands or conflicts."""
-        intent = self.revert_intent(key)
+        _held_by = self._ambiguous_projects(key, project)
+        if _held_by:                                 # refused as revert() refuses it (3.28.0)
+            return {"ok": False, **self._ambiguous_answer(_held_by)}
+        intent = self.revert_intent(key, project=project)
         cap = capability if capability is not None else (sign(intent) if sign else None)
         return self.submit_revert(intent, cap)
 
@@ -14957,12 +15089,12 @@ class Inspeximus:
                                r"|\bno longer (true|valid|the case|relevant|applies)"
                                r"|\bdisregard (that|this|the)|\bthat'?s? (wrong|no longer)|\bnever ?mind\b")
 
-    def _route_chain(self, key: str) -> list[str]:
+    def _route_chain(self, key: str, project: "str | None" = None) -> list[str]:
         """values that were actually CURRENT at some point for `key`, oldest->newest — skips arrivals the
         guards retired stale-on-arrival (echo_blocked / objectless_blocked were never the current value)."""
         chain = []
         for r in self.items:
-            if r.get("key") != key or r.get("object") is None:
+            if r.get("key") != key or r.get("object") is None or not _in_project(r, project):
                 continue
             # THE SAME ALLOWLIST recall() uses, for the same reason. The router is the SECOND read
             # path and it never got the gate: with no status filter, a `provisional` row nobody has
@@ -15062,7 +15194,7 @@ class Inspeximus:
             # this was extended to cover. A helper that reads the wrong variable is worse than four
             # copies, because it looks like it was applied everywhere.
             kk = k if k is not None else key
-            cur_rec = self._current_active(kk) if kk else None
+            cur_rec = self._current_active(kk, project) if kk else None
             return [cur_rec["id"]] if cur_rec else None
 
         if (key is None or object is None) and self.extractor is not None:
@@ -15100,11 +15232,15 @@ class Inspeximus:
                         "challenge": None, "reason": "routed deletion is refused on a store with no "
                         "revert_authority/revert_pubkey configured — content alone must not destroy memory; "
                         "delete out of band with forget()/forget_subject()"}
-            if not self._revert_authorized(k, capability):
+            _held_by = self._ambiguous_projects(k, project)
+            if _held_by:
+                return {"intent": "delete", "action": "failed", "event": "DELETE", "key": k,
+                        **self._ambiguous_answer(_held_by)}
+            if not self._revert_authorized(k, capability, project):
                 return {"intent": "delete", "action": "authorization_required", "event": "DELETE", "key": k,
-                        "challenge": self.revert_challenge(k)}
+                        "challenge": self.revert_challenge(k, project)}
             ids = [r["id"] for r in self.items if r.get("key") == k and r.get("status") == "active"
-                   and r.get("tenant") == self.tenant]
+                   and r.get("tenant") == self.tenant and _in_project(r, project)]
             res = self.forget(ids=ids) if ids else {"forgotten": 0}
             # This IS an erasure the caller triggered, so it answers like one. forget() computed both
             # fields underneath and route dropped them on the floor -- the caller of route() had no way
@@ -15119,12 +15255,15 @@ class Inspeximus:
                 rid = self.remember(text, source=_src, project=project)      # same as the delete branch: no key, but a
                 return {"intent": "revert", "action": "noted", "key": None, "id": rid,   # source is one
                         "reason": "no ledger key resolved from the utterance"}
-            chain = self._route_chain(k)
+            _held_by = self._ambiguous_projects(k, project)
+            if _held_by:
+                return {"intent": "revert", "action": "failed", "key": k, **self._ambiguous_answer(_held_by)}
+            chain = self._route_chain(k, project)
             cur = chain[-1] if chain else None
-            if not self._revert_authorized(k, capability):
+            if not self._revert_authorized(k, capability, project):
                 # content path cannot mint the capability; do NOT execute, hand the decision out of band
                 return {"intent": "revert", "action": "authorization_required", "key": k,
-                        "challenge": self.revert_challenge(k)}
+                        "challenge": self.revert_challenge(k, project)}
             named = None
             for v in chain[:-1]:
                 if re.search(rf"\b{re.escape(str(v).lower())}\b", low):
@@ -15152,9 +15291,18 @@ class Inspeximus:
             # caller's to pull. Inferring a subject from the text would be inventing one.
             rid = self.remember(text, key=key, object=object, source=_src, derived_from=_parent(), project=project)
             return {"intent": "assert", "action": "remembered", "event": "ADD", "key": key, "id": rid}
-        chain = self._route_chain(key)
+        chain = self._route_chain(key, project)
         cur = chain[-1] if chain else None
-        if object == cur:                                    # NOOP: value already current -> skip the duplicate write
+        # THE CHAIN SAYS WHAT WAS LAST SAID, NOT WHO HOLDS IT NOW (3.28.0). Where other projects use the key, the last
+        # value may be retired by one of them, or be current in one project and not in another.
+        _rows = [r for r in self._tenant_rows() if r.get("key") == key]
+        _held = [[r.get("object") for r in g if r.get("status") == "active"]
+                 for g in _project_groups([r for r in _rows if _in_project(r, project)])]
+        _shared = len(_held) > 1 or any(not _in_project(r, project) for r in _rows)
+        if _shared and object in chain and not any(_held):       # nothing is current here: an ordinary first write
+            rid = self.remember(text, key=key, object=object, source=_src, project=project)
+            return {"intent": "assert", "action": "remembered", "event": "ADD", "key": key, "id": rid}
+        if object == cur and (not _shared or all(object in h for h in _held)):     # NOOP: value already current -> skip the duplicate write
             # "id": None is explicit, not incidental — every other branch returns an id, and callers written
             # against them (including the MCP route tool) would otherwise KeyError on a NOOP.
             return {"intent": "assert", "action": "noop", "event": "NOOP", "key": key, "id": None,
@@ -15178,9 +15326,13 @@ class Inspeximus:
         if policy == "trusting" or (
                 policy == "context" and context and self._ROUTE_CHANGE_AWARE.search(context.lower())
                 and cur is not None and str(cur).lower() in context.lower()):
-            if not self._revert_authorized(key, capability):
+            _held_by = self._ambiguous_projects(key, project)
+            if _held_by:
+                return {"intent": "reaffirm", "action": "failed", "key": key, "target": object,
+                        **self._ambiguous_answer(_held_by)}
+            if not self._revert_authorized(key, capability, project):
                 return {"intent": "reaffirm", "action": "authorization_required", "key": key,
-                        "target": object, "challenge": self.revert_challenge(key)}
+                        "target": object, "challenge": self.revert_challenge(key, project)}
             rid = self.remember(text, key=key, object=object, reaffirm=True, capability=capability,
                                 meta={"routed": f"reaffirm_{policy}"},
                                 source=_src, derived_from=_parent(), project=project)
@@ -15195,6 +15347,9 @@ class Inspeximus:
         if self.echo_guard:
             rid = self.remember(text, key=key, object=object,      # guard retires it, judge-logged
                                 source=_src, derived_from=_parent(), project=project)
+            # SAY WHAT THE GUARD DID. The chain mixes projects, so a value stale in none of them can reach this line.
+            if _shared and (self.last_write or {}).get("id") == rid and not self.last_write.get("blocked"):
+                return {"intent": "assert", "action": "remembered", "event": "UPDATE", "key": key, "id": rid}
         else:
             # Deliberately KEYLESS so it cannot LWW-clobber the current value. Keyless is not the same as
             # unattributable: the lineage edge still connects it to the record it restates.
@@ -15222,7 +15377,8 @@ class Inspeximus:
                 "'2024-03-01T00:00:00Z'; got %r" % (valid_from,))
         return float(epoch)
 
-    def as_of(self, key: str, when: float, as_recorded: float | None = None) -> dict | None:
+    def as_of(self, key: str, when: float, as_recorded: float | None = None,
+              project: "str | None" = None) -> dict | None:
         """POINT-IN-TIME query: the value that was CURRENT for `key` at event-time `when` (a UTC
         epoch float). This is the bi-temporal 'as-of' / time-travel read — reconstruct history, not
         just the latest value. No graph DB: keyed supersession already stamps every record with a
@@ -15238,6 +15394,8 @@ class Inspeximus:
         at `when`, or
         None if nothing was known for `key` yet at that time. Ties (overlapping intervals from an
         unclean history) resolve to the latest valid_from <= when.
+
+        `project` asks for one project's value when several projects use the key, as `current` does.
 
         BITEMPORAL (1.5.0): pass `as_recorded` (a transaction-time epoch) to reconstruct the KNOWLEDGE STATE as
         of that recording time — "what did we BELIEVE, at tx-time `as_recorded`, was true at valid-time `when`" —
@@ -15260,22 +15418,22 @@ class Inspeximus:
             #
             # The stored field is still written and still returned, as a cache and for display. It is
             # simply no longer load-bearing, which is the point: a tampered cache changes no answer.
-            _rows = [r for r in self._tenant_rows() if r.get("key") == key]
+            _rows = [r for r in self._tenant_rows() if r.get("key") == key and _in_project(r, project)]
             cands = [r for r in _rows if r.get("valid_from", r["ts"]) <= when]
             best = _latest_written(cands)
             if best is not None:
                 _bvf = best.get("valid_from", best["ts"])
                 _nxt = [r.get("valid_from", r["ts"]) for r in _rows
-                        if r.get("valid_from", r["ts"]) > _bvf]
+                        if r.get("valid_from", r["ts"]) > _bvf and _projects_collide(r, best)]
                 if _nxt and min(_nxt) <= when:
                     best = None            # a later record already took over before `when`
         else:
             # transaction-time filter: only records written by `as_recorded`; supersession recomputed within it
             # (a record is superseded only by a LATER-valid_from record that was itself already recorded by then).
-            cands = [r for r in self._tenant_rows() if r.get("key") == key
+            cands = [r for r in self._tenant_rows() if r.get("key") == key and _in_project(r, project)
                      and r.get("valid_from", r["ts"]) <= when and r["ts"] <= as_recorded]
             best = _latest_written(cands)
-        if best is None:
+        if best is None or self._ended_by_another_project(best, key, when, as_recorded):
             return None
         out = {"object": best.get("object"), "text": best.get("text"),
                "valid_from": best.get("valid_from", best["ts"]),
@@ -15290,24 +15448,36 @@ class Inspeximus:
             # comparing `invalidated_at` against its own clock must not be handed a number the store
             # itself no longer trusts.
             _nxt = [r.get("valid_from", r["ts"]) for r in self._tenant_rows()
-                    if r.get("key") == key and r.get("valid_from", r["ts"]) > out["valid_from"]]
+                    if r.get("key") == key and _projects_collide(r, best) and r.get("valid_from", r["ts"]) > out["valid_from"]]
             out["invalidated_at"] = min(_nxt) if _nxt else None
         if as_recorded is not None:
             nxt = [r.get("valid_from", r["ts"]) for r in self._tenant_rows()
-                   if r.get("key") == key and r["ts"] <= as_recorded
+                   if r.get("key") == key and _projects_collide(r, best) and r["ts"] <= as_recorded
                    and r.get("valid_from", r["ts"]) > out["valid_from"]]
             out["invalidated_at"] = min(nxt) if nxt else None   # invalidation AS KNOWN at as_recorded
             out["as_recorded"] = as_recorded
         return out
 
-    def believed_at(self, key: str, as_recorded: float) -> dict | None:
+    def _ended_by_another_project(self, best: dict, key: str, when, as_recorded) -> bool:
+        """Had a record OUTSIDE the project asked about already retired `best`? Only an unstamped value can end so:
+        any project's write retires it for every project, and that writer is not in the asker's own rows."""
+        if _project_of(best) is not None:
+            return False
+        rows = [r for r in self._tenant_rows() if r.get("key") == key
+                and (when is None or r.get("valid_from", r["ts"]) <= when)
+                and (as_recorded is None or r["ts"] <= as_recorded)]
+        last = _latest_written(rows)
+        return last is not best and self._obj_sig(last) != self._obj_sig(best)
+
+    def believed_at(self, key: str, as_recorded: float, project: "str | None" = None) -> dict | None:
         """The value the store would have returned as CURRENT for `key` if frozen at transaction-time
         `as_recorded` — the latest-asserted value known by then, ignoring any correction recorded AFTER. Answers
         'what did the agent believe when it acted at time T', for replay and audit. Returns
         {object, text, valid_from, id, as_recorded} or None."""
-        cands = [r for r in self.items if r.get("key") == key and r["ts"] <= as_recorded]
+        cands = [r for r in self.items if r.get("key") == key and r["ts"] <= as_recorded
+                 and _in_project(r, project)]
         best = _latest_written(cands)
-        if best is None:
+        if best is None or self._ended_by_another_project(best, key, None, as_recorded):
             return None
         return {"object": best.get("object"), "text": best.get("text"),
                 "valid_from": best.get("valid_from", best["ts"]), "id": best["id"], "as_recorded": as_recorded}
@@ -15345,13 +15515,14 @@ class Inspeximus:
             return 0.0
         return len(nw & words(recalled)) / len(nw)
 
-    def history(self, key: str) -> list[dict]:
+    def history(self, key: str, project: "str | None" = None) -> list[dict]:
         """The full validity timeline for `key`: every value it has held, in event-time order, each
         with its [valid_from, invalidated_at) interval, status, and — when it was retired — WHICH
         policy adjudicated the retirement (meta['superseded_by_policy']). The audit trail behind as_of().
+        `project` narrows it to one project's values and the unstamped ones; each row names its project.
 
         RAW, for an operator (3.20, F10): a record the read guard quarantined is returned as stored. The MCP server, the door to an agent's context, withholds its text; see read_guard_report()."""
-        recs = [r for r in self._tenant_rows() if r.get("key") == key]
+        recs = [r for r in self._tenant_rows() if r.get("key") == key and _in_project(r, project)]
         recs.sort(key=lambda r: r.get("valid_from", r["ts"]))
         # WHO WROTE EACH VERSION, and from which session. A shared store's whole point is the
         # cross-writer timeline: "Codex changed this file after Claude Code recorded it" is the
@@ -15368,9 +15539,10 @@ class Inspeximus:
                  "reason": (r.get("meta") or {}).get("retired_reason"),
                  "agent": (r.get("meta") or {}).get("aid"),
                  "session": (r.get("meta") or {}).get("sid"),
+                 "project": _project_of(r),
                  "id": r["id"]} for r in recs]
 
-    def provenance(self, key: str | None = None, id: str | None = None) -> dict:
+    def provenance(self, key: str | None = None, id: str | None = None, project: "str | None" = None) -> dict:
         """ONE call that answers "where did this fact come from, and how far does that answer bind?"
 
         The most-asked question of a memory layer is not "can you undo it" — it is "why do you hold this,
@@ -15408,7 +15580,7 @@ class Inspeximus:
             key = rec.get("key") if rec is not None else None
         else:
             key = str(key)
-            same = [r for r in self._tenant_rows() if r.get("key") == key]
+            same = [r for r in self._tenant_rows() if r.get("key") == key and _in_project(r, project)]
             same.sort(key=lambda r: r.get("valid_from", r["ts"]))
             active = [r for r in same if r.get("status") == "active"]
             rec = active[-1] if active else (same[-1] if same else None)
@@ -15450,7 +15622,7 @@ class Inspeximus:
             "orphan": bool(rec.get("orphan")), "actor": actor or None,
         }
         out["trust"] = self.grade(rec, _by_id=by_id)
-        out["timeline"] = self.history(key) if key else []
+        out["timeline"] = self.history(key, project=_project_of(rec)) if key else []
         out["superseded_count"] = sum(1 for r in out["timeline"] if r.get("status") == "superseded")
         # ── integrity: does the record still match what the receipt chain committed to? ──────────────
         integ: dict = {"receipted": False, "content_matches_receipt": None,
@@ -15507,7 +15679,8 @@ class Inspeximus:
         return out
 
     def decisions_in_force(self, *, tag: str = "decision", key_prefix: str = "decision::",
-                           limit: int | None = None, include_quarantined: bool = False) -> list[dict]:
+                           limit: int | None = None, include_quarantined: bool = False,
+                           project: "str | None" = None) -> list[dict]:
         """Every keyed decision that is CURRENT, ENUMERATED rather than searched.
 
         TWO KINDS OF DECISION, and only one of them has a "current" value. A decision recorded with
@@ -15539,6 +15712,9 @@ class Inspeximus:
         enumerate the current record for every key. Retired records are never returned, which is the
         half of the correction case that already worked -- this call fixes the other half.
 
+        `project` keeps that project's decisions and the unstamped ones. Without it, a topic that two
+        projects decided is listed once per project.
+
         What recall withholds, this withholds too: a subject under a standing objection, and a
         quarantined record unless `include_quarantined` (recall's opt-in of the same name). The hook
         prepends this list to every prompt, so without the filter it was the way around both guards.
@@ -15547,20 +15723,28 @@ class Inspeximus:
         # in the same second tie on it, and an id tie-break then orders them by a hash -- deterministic,
         # but "newest first" stops being true and `limit` returns an arbitrary one of the two. Position
         # in the store is the write order and is stable on disk, so it is both.
-        best: dict = {}
+        by_key: dict = {}
         for pos, r in enumerate(self._tenant_rows()):
             if r.get("status") != "active":
                 continue
             k = r.get("key")
             if not k:
                 continue                      # an unkeyed decision cannot supersede, so it has no "force"
+            if not _in_project(r, project):
+                continue
             if key_prefix and not str(k).startswith(key_prefix):
                 continue
             if tag and tag not in (r.get("tags") or []):
                 continue
-            prev = best.get(k)
-            if prev is None or (float(r.get("ts") or 0), pos) > (float(prev[0].get("ts") or 0), prev[1]):
-                best[k] = (r, pos)
+            by_key.setdefault(k, []).append((r, pos))
+        # ONE PER PROJECT (3.28.0): two projects may each hold a decision on one topic. An unstamped record
+        # belongs to every project's group, so it is collected by id and listed once.
+        best: dict = {}
+        for held in by_key.values():
+            at = {r["id"]: pos for r, pos in held}
+            for group in _project_groups([r for r, _ in held]):
+                top = max(group, key=lambda r: (float(r.get("ts") or 0), at[r["id"]]))
+                best[top["id"]] = (top, at[top["id"]])
         out = [r for r, _ in sorted(best.values(),
                                     key=lambda rp: (-float(rp[0].get("ts") or 0), -rp[1]))]
         # After the scan, before the limit: only the current record per key is assessed, and a
@@ -15629,9 +15813,13 @@ class Inspeximus:
             if k:
                 by_key.setdefault(str(k), []).append(r)
         keys: list = []
+        # PER PROJECT (3.28.0): the value another project holds under this key is current there, not retired here.
         _cur = self._current_active_index()              # one pass, not one scan per key (B-06)
-        for k, recs in by_key.items():
-            cur = _cur.get(k)
+        for k, recs, shared in [(k, g, len(gs) > 1) for k, rs in by_key.items()
+                                for gs in (_project_groups(rs),) for g in gs]:
+            cur = _cur.get(k) if not shared else next(
+                (r for r in recs if r.get("status") == "active"
+                 and (self.tenant is None or r.get("tenant") == self.tenant)), None)
             if not cur:
                 continue
             cur_v = str(cur.get("object") or "").strip()
@@ -15642,7 +15830,8 @@ class Inspeximus:
                 if not v or v.lower() == cur_v.lower():
                     continue
                 if len(v) < _MIN_SUPPRESSIBLE_VALUE:
-                    keys.append(k)
+                    if k not in keys:
+                        keys.append(k)
                     break
         return {"count": len(keys), "keys": sorted(keys),
                 "note": "a retired value under 4 characters is skipped by value-level suppression, "
@@ -15801,9 +15990,13 @@ class Inspeximus:
             k = r.get("key")
             if k:
                 by_key.setdefault(str(k), []).append(r)
+        # PER PROJECT (3.28.0): the value another project holds under this key is current there, not retired here.
         _cur = self._current_active_index()              # one pass, not one scan per key (B-06)
-        for k, recs in by_key.items():
-            cur = _cur.get(k)
+        for k, recs, shared in [(k, g, len(gs) > 1) for k, rs in by_key.items()
+                                for gs in (_project_groups(rs),) for g in gs]:
+            cur = _cur.get(k) if not shared else next(
+                (r for r in recs if r.get("status") == "active"
+                 and (self.tenant is None or r.get("tenant") == self.tenant)), None)
             if not cur:
                 continue
             cur_v = str(cur.get("object") or "").strip()
@@ -15830,7 +16023,8 @@ class Inspeximus:
                 if mark and cur_mark:
                     retired.append((v, mark, cur_mark))
             if retired:
-                out.append((retired, cur.get("tenant"), cur.get("id")))
+                # The retirement holds in the project of the current value; another project may state it truly.
+                out.append((retired, cur.get("tenant"), cur.get("id"), _project_of(cur)))
         return out
 
     def _stale_by_value(self, rec: dict, retired_map: list) -> str | None:
@@ -15841,8 +16035,10 @@ class Inspeximus:
         'Summary: title Junior Data Analyst' is withheld."""
         rec_tok = self._rec_tokens(rec)
         low = (rec.get("text") or "").lower()
-        for retired, tenant, cur_id in retired_map:
+        for retired, tenant, cur_id, project in retired_map:
             if rec.get("id") == cur_id:
+                continue
+            if project is not None and not _in_project(rec, project):
                 continue
             if tenant is not None and rec.get("tenant") is not None and rec.get("tenant") != tenant:
                 continue
@@ -16056,7 +16252,7 @@ class Inspeximus:
                rerank_by: str | None = None, resolve_conflicts: bool = False,
                suppress_stale_values: bool = False, project: str | None = None,
                observe: bool = True, include_quarantined: bool = False,
-               include_archive: bool = False) -> list[dict]:
+               include_archive: bool = False, project_only: bool = False) -> list[dict]:
         """Top-k memories by RELEVANCE × VALUE — high-value memories outrank merely-similar ones.
         Memories the dream pass flagged as hubs (universal matchers) are skipped unless include_hubs.
 
@@ -16085,6 +16281,10 @@ class Inspeximus:
         unstamped-is-global rule is deliberate: a store written before you adopted project scoping has no
         stamps, so adopting one narrows what you see WITHOUT hiding anything you already had. Pass
         project=None to search across every project (the "I know I wrote this somewhere" query).
+        Which project an unstamped memory belongs to is UNKNOWN (3.28.0). Each such hit therefore carries
+        `project_unknown: True`, and at EQUAL relevance the project's own memories are ranked before it.
+        A more relevant unstamped memory still comes first. `project_only=True` leaves unstamped memories out:
+        use it for the set that is allowed to drive an action. It needs `project`, and raises ValueError without it.
 
         influence_only (OPT-IN, default False -> zero behavior change): restrict the result to CORROBORATED
         memories — those that meet the same bar inspeximus uses for episodic->semantic GRADUATION (an EARNED
@@ -16154,6 +16354,8 @@ class Inspeximus:
         the fairness check; (b) adversarial hole: an ECHO of the stale value re-stated AFTER the correction
         would be promoted — tie_recent trusts recency inside the band, so do not use it on hostile
         ingestion without provenance gating (combine with influence_only). Reversible: None = legacy."""
+        if project_only and project is None:
+            raise ValueError("project_only=True needs project=: without a project there is nothing to restrict to")
         # include_archive: the same recall over the hot rows plus every archive segment the log lists
         # (inspeximus/archive.py, AUDIT-B B-25), run on this instance so its configuration decides. One
         # pool, so the ranking is the one the store gave before the rows moved, except among rows whose
@@ -16245,7 +16447,7 @@ class Inspeximus:
         if _shared is not None and (_shared.get("owner") is not self or where or trusted_only
                                     or influence_only or reinforce):
             _shared = None
-        _pool_key = ((include_superseded, include_hubs, as_of, include_quarantined, scope, project,
+        _pool_key = ((include_superseded, include_hubs, as_of, include_quarantined, scope, project, bool(project_only),
                       user_id, agent_id, session_id, self.read_guards, len(self._items), id(self._items),
                       getattr(self, "_acl_rev", 0), len(self._objections or ()))
                      if _shared is not None else None)
@@ -16264,7 +16466,8 @@ class Inspeximus:
             if (_recall_index_on() and _shared is None and not (where or trusted_only or influence_only or reinforce)
                     and not self._objections and self._items and type(self._items[0]) is _TrackedDict
                     and isinstance(getattr(self, "_recall_ix", None), dict)):
-                _ix_args = (include_superseded, include_hubs, as_of, include_quarantined, scope, project, user_id,
+                _ix_args = (include_superseded, include_hubs, as_of, include_quarantined, scope, project,
+                            bool(project_only), user_id,
                             agent_id, session_id, self.read_guards) + _view_scope(self)
                 # NOTHING ON THE FIRST RECALL UNDER A KEY (AUDIT-B, 3.18 speed check). A one-shot handle (the CLI, a hook
                 # the daemon does not serve) recalls once: it counts the key and runs the 3.17 path, with no snapshot, no
@@ -16349,8 +16552,8 @@ class Inspeximus:
                 # project=None (default) filters nothing at all — byte-identical legacy behaviour, and the way to
                 # search ACROSS projects deliberately.
                 if project is not None:
-                    pool = [r for r in pool
-                            if (r.get("meta") or {}).get("project") in (None, str(project))]
+                    _seen_as = (str(project),) if project_only else (None, str(project))
+                    pool = [r for r in pool if (r.get("meta") or {}).get("project") in _seen_as]
                 # MEMORY HIERARCHY visibility (user > agent > session): when the query names any of user/agent/session,
                 # a memory is visible iff, for each NAMED level, the memory is EITHER unscoped at that level (wildcard)
                 # OR equal to the query's value; an UNNAMED query level is unconstrained. So (a) a session query sees that
@@ -16682,6 +16885,19 @@ class Inspeximus:
             if _shared is not None:
                 _shared["pos"] = _pos
         scored.sort(key=lambda x: (-x[0], -_pos.get(dict.get(x[2], "id"), -1)))
+        # AT EQUAL RELEVANCE, THE NAMED PROJECT FIRST (3.28.0). An unstamped record may belong to another project, and
+        # with nothing in the query to separate them the write order decided which one was served. Only the places
+        # held by equally relevant records are refilled, so a more relevant unstamped record keeps its rank.
+        if project is not None and not project_only and len(scored) > 1:
+            _groups: dict = {}
+            for _i, _t in enumerate(scored):
+                _groups.setdefault(round(_t[1], 9), []).append(_i)
+            for _places in _groups.values():
+                _rows = [scored[_i] for _i in _places]
+                _own = [t for t in _rows if _project_of(t[2]) is not None]
+                if _own and len(_own) != len(_rows):
+                    for _i, _t in zip(_places, _own + [t for t in _rows if _project_of(t[2]) is None]):
+                        scored[_i] = _t
         # A keyword-stuffed record never outranks an unflagged one: a stable partition, so the order
         # inside each group is the score order above. A penalty on the score would leave the stuffed
         # entry on top under lexical overlap (it scores 1.0 by construction), which is the measured case.
@@ -16905,6 +17121,8 @@ class Inspeximus:
             if _key == self.SESSION_DIGEST_KEY:
                 # A digest stores ids (A-04); the reader gets its entries as the live store has them.
                 _o["text"] = self._digest_live_text(r)
+            if project is not None and _project_of(r) is None:
+                _o["project_unknown"] = True      # present only when true: nothing says this memory is about `project`
             if (r.get("status") or "") == "superseded":
                 # A row returned by an explicit `include_superseded` ask arrived INDISTINGUISHABLE
                 # from a current fact: `status` was absent from the hit and `stale_derived` was False
@@ -18810,7 +19028,7 @@ class Inspeximus:
             # WHAT AN AGENT NEEDS TO FIX IT. Over MCP the caller IS a model, so it cannot pass a
             # `summarise` callable -- but it can read these and write the lines itself with
             # set_index_line(). Capped, because this is a tool result and not a dump of the store.
-            "needs_line": [{"key": str(r.get("key") or r.get("id")),
+            "needs_line": [{"key": str(r.get("key") or r.get("id")), "id": r.get("id"),
                             "text": (r.get("text") or "")[:600]}
                            for r in rows if not (r.get("meta") or {}).get("index_line")][:50],
         }
@@ -18837,7 +19055,12 @@ class Inspeximus:
             return {"stored": False, "key": str(key),
                     "reason": "an empty index line would make this record unreachable; pass text"}
         hit = [r for r in self._tenant_rows()
-               if str(r.get("key") or r.get("id")) == str(key) and r.get("status") == "active"]
+               if str(key) in (str(r.get("key") or r.get("id")), str(r.get("id"))) and r.get("status") == "active"]
+        # ONE LINE DESCRIBES ONE RECORD (3.28.0): two projects that share a key hold two different facts.
+        if len({_project_of(r) for r in hit} - {None}) > 1:
+            return {"stored": False, "key": str(key), "reason": "ambiguous_project",
+                    "records": [{"id": r["id"], "project": _project_of(r)} for r in hit],
+                    "note": "several projects hold this key; pass the record id as `key`"}
         if not hit:
             return {"stored": False, "key": str(key), "reason": "no active record with that key here"}
         for r in hit:
@@ -18958,8 +19181,11 @@ class Inspeximus:
         # persona layers written from one template (`...::55-centurion::weaknesses` retired by
         # `...::55-centurion::agent-bus`). Checked before the guards, so no record is flagged as
         # contested either: nothing contradicted it. The pair is linked like any near duplicate.
-        if older.get("key") and ((older.get("tenant"), older.get("key"))
-                                 != (newer.get("tenant"), newer.get("key"))):
+        # TWO PROJECTS ARE TWO SUBJECTS (3.28.0), keyed or not: "the retry limit is 5" in one project is not
+        # contradicted by "the retry limit is 9" in another, the rule the write path applies.
+        if not _projects_collide(older, newer) or (
+                older.get("key") and ((older.get("tenant"), older.get("key"))
+                                      != (newer.get("tenant"), newer.get("key")))):
             a["links"].append(b["id"])
             return ("distinct_keys", None)
 
@@ -19673,7 +19899,8 @@ class Inspeximus:
                 if live.get("status") != "active":
                     k = live.get("key")
                     cur = next((r for r in self._tenant_rows()
-                                if k and r.get("key") == k and r.get("status") == "active"), None)
+                                if k and r.get("key") == k and r.get("status") == "active"
+                                and _projects_collide(r, live)), None)
                     if cur is None:
                         counts["dropped_superseded"] += 1
                         continue
@@ -19699,7 +19926,7 @@ class Inspeximus:
         correctors = self._session_correctors()
         seen, entries = set(), []
         for e, live, _seq in self._digest_resolved([rec], by_id, counts):
-            dedup = live.get("key") or live.get("id")
+            dedup = (live.get("key"), _project_of(live)) if live.get("key") else live.get("id")   # one per project
             if dedup in seen:
                 continue
             seen.add(dedup)
@@ -19863,7 +20090,7 @@ class Inspeximus:
                   "dropped_below_threshold": 0, "substituted_current": 0}
         seen, cands = set(), []
         for e, live, seq in self._digest_resolved(digests, by_id, counts):   # newest session first
-            dedup = live.get("key") or live.get("id")
+            dedup = (live.get("key"), _project_of(live)) if live.get("key") else live.get("id")   # one per project
             if dedup in seen:
                 continue
             sal = self.session_salience(live, correctors)
@@ -19915,7 +20142,7 @@ class Inspeximus:
         return flags
 
     def check_conflict(self, text: str, key: str | None = None, object: str | None = None,
-                       sim_threshold: float = 0.5, incompatible=None) -> list[dict]:
+                       sim_threshold: float = 0.5, incompatible=None, project: "str | None" = None) -> list[dict]:
         """WRITE-TIME conflict check (READ-ONLY, no LLM): would committing this new fact CONTRADICT an
         existing active memory? Call it BEFORE remember() to flag/gate a write instead of trusting the
         write path — the pattern practitioners land on ("score each new fact against what's stored, flag
@@ -19939,7 +20166,8 @@ class Inspeximus:
         memory store as a native, dependency-free primitive; the packaging is the point, not the idea."""
         inc = incompatible or (lambda a, b: _value_clash(a, b) or _negation_clash(a, b))
         active = [r for r in self.items if r.get("status") == "active"
-                  and (self.tenant is None or r.get("tenant") == self.tenant)]   # tenant-scoped conflict check
+                  and (self.tenant is None or r.get("tenant") == self.tenant)   # tenant-scoped conflict check
+                  and _in_project(r, project)]              # and what a write for `project` could replace (3.28.0)
         # Art. 21 (S6) and the read guard (3.20, F10): a record recall would not serve is neither quoted nor judged here.
         # ONLY THE ROWS THAT REACH A VERDICT ARE GUARDED (3.21, item 20). 3.20 guarded every active row first: at 5,000
         # rows up to 2,808 assessments per call, +8 to 12 %. A row's verdict depends on the new text and that row
@@ -19982,7 +20210,7 @@ class Inspeximus:
                  "text": r["text"][:200]} for r, kind in hits]
 
     def verify_claim(self, text: str, key: str | None = None, object: str | None = None,
-                     sim_threshold: float = 0.5, incompatible=None) -> dict:
+                     sim_threshold: float = 0.5, incompatible=None, project: "str | None" = None) -> dict:
         """READ-TIME grounding check (READ-ONLY, no LLM): is this asserted memory-claim SUPPORTED by the
         CURRENT stored truth? The output-side complement to check_conflict (which gates WRITES). Call it on a
         claim an agent is about to ASSERT back to the user ("you told me X", "I remember that Y") to catch a
@@ -20079,7 +20307,7 @@ class Inspeximus:
             return _held[0]
         # (1) keyed path — precise and supersession-aware
         if key is not None:
-            cur = self._current_active(key)
+            cur = self._current_active(key, project)
             if cur is not None and self._unserved_ids([cur]):
                 cur = None
             m = _matches(cur.get("object"), cur["text"]) if cur is not None else False
@@ -20091,7 +20319,7 @@ class Inspeximus:
                 # that this store cannot tell -- with the record attached so the caller can judge.
                 return _out("unverifiable", cur, {"id": cur["id"], "object": cur.get("object"),
                                                   "text": cur["text"][:200]})
-            stale = next((h for h in self.history(key)
+            stale = next((h for h in self.history(key, project)
                           if h["status"] != "active" and h.get("id") not in _withheld()
                           and _matches(h.get("object"), h.get("text")) is True), None)
             if stale is not None:
@@ -20128,7 +20356,7 @@ class Inspeximus:
                     and _matches(r.get("object"), r["text"]) is True):
                 # 'current' IS THE TRUTH NOW, on this path as on the keyed one. It was always None here
                 # although the retired record's key has a current value (mcp-tools-review M7).
-                cur = self._current_active(r["key"]) if r.get("key") else None
+                cur = self._current_active(r["key"], _project_of(r)) if r.get("key") else None
                 if cur is not None and cur["id"] in _unserved:
                     cur = None
                 return _out("stale_superseded", cur,
@@ -21597,6 +21825,8 @@ class _TenantView:
     # NOT rebound, deliberately: _save / _load_from_disk / _atomic_write / _evict_to_capacity are
     # properties of the whole store file -- a tenant does not have its own capacity or its own bytes.
     def _current_active_id(self, *a, **k): return Inspeximus._current_active_id(self, *a, **k)
+    def _ambiguous_projects(self, *a, **k): return Inspeximus._ambiguous_projects(self, *a, **k)
+    def _ended_by_another_project(self, *a, **k): return Inspeximus._ended_by_another_project(self, *a, **k)
     def _route_chain(self, *a, **k): return Inspeximus._route_chain(self, *a, **k)
     def _route_key(self, *a, **k): return Inspeximus._route_key(self, *a, **k)
     def _retired_values(self, *a, **k): return Inspeximus._retired_values(self, *a, **k)
