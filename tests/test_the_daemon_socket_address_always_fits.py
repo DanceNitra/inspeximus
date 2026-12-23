@@ -160,7 +160,7 @@ def _two_overlapping(project, tmp_path, monkeypatch, slow):
     time.sleep(0.1)
     tb.start()
     for _ in range(200):
-        if hookd._read_token(da.kh, da.tag) and hookd._read_token(db.kh, db.tag):
+        if hookd.live_daemon(da.store) and hookd.live_daemon(db.store):   # the record is written after the token
             break
         time.sleep(0.05)
     return (da, ta), (db, tb)

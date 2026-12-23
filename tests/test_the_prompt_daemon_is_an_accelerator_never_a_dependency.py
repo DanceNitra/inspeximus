@@ -116,7 +116,7 @@ def daemon(project):
     th = threading.Thread(target=d.serve, kwargs={"warm_cwd": proj}, daemon=True)
     th.start()
     for _ in range(100):
-        if hookd._read_token(d.kh, d.tag):
+        if hookd.live_daemon(d.store) and hookd._read_token(d.kh, d.tag):   # the record is written after the token
             break
         time.sleep(0.05)
     yield d
