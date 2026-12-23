@@ -841,6 +841,10 @@ def _compact(rec: dict, snippet_chars: int) -> dict:
         out["warrant"] = rec["warrant"]
     if rec.get("project_unknown"):
         out["project_unknown"] = True
+    if rec.get("project_conflict"):
+        out["project_conflict"] = rec["project_conflict"]
+    if rec.get("source_status"):
+        out["source_status"] = rec["source_status"]
     return out
 
 
@@ -1092,12 +1096,20 @@ def recall(query: str, k: int = 6, full: bool = False, snippet_chars: int = 0,
            rerank_by: str | None = None, resolve_conflicts: bool | None = None,
            all_projects: bool = False, with_warrant: bool = False,
            include_quarantined: bool = False, include_archive: bool = False,
-           project_only: bool = False) -> list[dict]:
+           project_only: bool = False, worktree: str | None = None) -> list[dict]:
     """Retrieve the top-k memories by RELEVANCE × accrued VALUE (not recency). Use this to load relevant prior
     knowledge before reasoning. Records the read-path guards quarantined (instruction-shaped text, 3.5.0)
     are left out unless `include_quarantined` is set; keyword-stuffed records never outrank clean ones.
     `include_archive` also searches the archive segments beside the store (old captured mechanics moved
     out by `--archive`); it opens every segment, so it is slower and off by default.
+
+    `project_conflict` on a hit names another project: the memory carries this project's label, and its source file lies
+    in that project's folder. The label may be wrong, so check it before you act. `check_sources(projects=True)` lists them all.
+
+    `source_status` on a hit means that its source file no longer matches what the memory was written from: DRIFTED
+    (changed), ORPHANED (gone), UNRESOLVED_HERE (only in another git worktree) or NOT_CHECKED. Read the source again
+    before you act on such a hit. Set `worktree` to the directory you work in when it is not this server's directory.
+    No `source_status` is not proof that a source matches: most memories have nothing to compare.
 
     Compact by default: each hit is a small projection — {id, text, score, value, tags} — dropping internal
     bookkeeping fields the model doesn't reason over, which keeps recall cheap to drop into a prompt. FULL TEXT IS
@@ -1144,7 +1156,8 @@ def recall(query: str, k: int = 6, full: bool = False, snippet_chars: int = 0,
                        user_id=user_id, agent_id=agent_id, session_id=session_id, rerank_by=rerank_by,
                        resolve_conflicts=resolve_conflicts, with_warrant=with_warrant,
                        project=None if all_projects else _PROJECT, project_only=project_only,
-                       include_quarantined=include_quarantined, include_archive=include_archive) or []
+                       include_quarantined=include_quarantined, include_archive=include_archive,
+                       worktree=worktree) or []
     if not hits and _PATH and not os.path.exists(str(_PATH)):
         # NO STORE YET IS NOT AN EMPTY MEMORY (3.15.3). The store file does not exist, so nothing has ever
         # been remembered here; a bare [] reads as "remembered, and nothing matched".
@@ -1823,7 +1836,7 @@ def identifier_contract() -> dict:
 
 
 @mcp.tool()
-def check_sources() -> dict:
+def check_sources(worktree: str | None = None, projects: bool = False) -> dict:
     """CAUSAL staleness: has the SOURCE each memory came from CHANGED, or gone? Returns a report, not a boolean.
 
     Decay elsewhere in this library is temporal — a half-life on age — and age cannot tell a fact that has
@@ -1846,8 +1859,18 @@ def check_sources() -> dict:
     deployment before shipping this: 210,544 records,
     98.3% carrying a `source`, 0.01% carrying one that resolves to anything you could fetch again.
 
+    `worktree` is the directory you work in; the default is this server's directory. A source that lies in another git
+    worktree of the same repository is read in yours, and a difference in line endings alone is FRESH.
+
+    `projects=True` adds `project_labels`: does each memory's project label agree with where its source file lies?
+    `conflicts` lists the memories whose source lies in ANOTHER project's folder, with both names; a person decides which
+    one is right. It covers every project of the store. A label and a source that are both wrong agree with each other.
+
     Scoped to the bound tenant/project when there is one."""
-    return _MEM.check_sources(project=_PROJECT)
+    out = _MEM.check_sources(project=_PROJECT, worktree=worktree)
+    if projects:
+        out["project_labels"] = _MEM.check_projects()
+    return out
 
 
 @mcp.tool()
@@ -1995,7 +2018,7 @@ def witness(record_ids: list | None = None, bind_sources: bool = False) -> dict:
 
 
 @mcp.tool()
-def verify_witness(witness: dict) -> dict:
+def verify_witness(witness: dict, worktree: str | None = None) -> dict:
     """Check a hydration witness against the store as it is NOW. digest_match=true means the store is still in
     the exact state the witness pinned; false means the answer that carried it predates a change (stale serve
     made visible instead of silent). Deterministic re-computation, no LLM.
@@ -2008,8 +2031,9 @@ def verify_witness(witness: dict) -> dict:
     LIMIT, stated because it decides a verdict: a custom `resolver` cannot cross this boundary — it is a
     Python callable — so only sources readable as local files are re-read here. A pinned URL comes back in
     `sources_orphaned`, which is neither a match nor a mismatch and does NOT read as clean. For non-file
-    sources call `verify_witness(w, resolver=...)` in-process."""
-    return _MEM.verify_witness(witness)
+    sources call `verify_witness(w, resolver=...)` in-process. `worktree` is the directory you work in, as in
+    check_sources."""
+    return _MEM.verify_witness(witness, worktree=worktree)
 
 
 @mcp.tool()

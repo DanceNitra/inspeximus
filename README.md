@@ -821,7 +821,9 @@ look there". Both limits travel inside the signed certificate.
 **Provenance you can check, not just store.** `check_sources()` re-reads each record's origin and returns
 `FRESH` / `DRIFTED` / `ORPHANED` / `UNCHECKABLE`, plus four coverage numbers that are deliberately kept
 apart — because a `source` field that is 98.3% populated and 0.01% re-fetchable is a schema, not a
-guarantee. (Those two numbers are ours, measured on our own production store.)
+guarantee. (Those two numbers are ours, measured on our own production store.) `recall()` marks a hit whose
+source file changed since the memory was written with `source_status`, and it reads the file in the git worktree
+you work in, not in the one that wrote the memory.
 
 **Current-state applicability.** `evaluate_applicability()` answers a different question from "is this
 memory true": *may it drive an action here, now?* Historical evidence can be perfectly valid and no

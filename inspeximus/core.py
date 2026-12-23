@@ -497,6 +497,8 @@ _RESERVED_META = frozenset({
     "rederived_to", "reopened_contradiction", "reopened_meta", "reopened_reason",
     "reopened_surfaced_prior", "retracted_reason", "revert_nonce", "session_seq",
     "source_seen_at", "source_sha256",
+    # Where the source lies, kept apart from the project label so that it can contradict it.
+    "source_folders",
     # Reserved for the same reason as the fingerprint itself: a writer that could set these could
     # declare its own memory observation-bound, which is exactly the trust-tier hole this keyspace
     # exists to close. `observed_sha256` arrives through source=, is copied here by remember(), and
@@ -3458,6 +3460,21 @@ def _project_of(rec) -> "str | None":
     return m.get("project") if isinstance(m, dict) else None
 
 
+def _project_conflict(rec, labels) -> "str | None":
+    """The project the record's source folders name instead of its label, or None. `labels()` gives the store's labels."""
+    names = (rec.get("meta") or {}).get("source_folders")
+    if not names:
+        return None
+    from ._sources import contradicts
+    return contradicts(_project_of(rec), names, labels)
+
+
+def _source_status(rec, worktree=None):
+    """`_sources.status`, imported when the first record with a source fingerprint is served."""
+    from ._sources import status
+    return status(rec, worktree)
+
+
 def _in_project(rec, project: "str | None") -> bool:
     """Does a lookup made for `project` see `rec`? Its own records and the unstamped ones; None sees every project."""
     return project is None or _project_of(rec) in (None, str(project))
@@ -4650,6 +4667,13 @@ class Inspeximus:
         # so an unscoped store is byte-identical to one written before this existed.
         if project is not None:
             rec["meta"]["project"] = str(project)
+            if _sdoc:
+                # KEPT APART FROM THE LABEL (3.28.0): the folders the source lies in, so that a wrong label can be
+                # contradicted later without trusting it. See check_projects().
+                from ._sources import folders
+                _names = folders(_sdoc)
+                if _names:
+                    rec["meta"]["source_folders"] = _names
         # TENANT STAMP: bind this write to the store's tenant so recall/supersession/erasure can isolate it.
         # Unbound stores (tenant=None) leave no tag -> byte-identical legacy.
         if self.tenant is not None:
@@ -7253,7 +7277,30 @@ class Inspeximus:
             ix.flush()
             return good, j(ix.convergence_report(self_id))
 
+        def _a_projects(work):
+            # Both records name a source in the second repository. Only the corrupt case labels it with the first.
+            # The caller's store may already hold conflicts, so the COUNT has to grow, not merely be above zero.
+            ix = _seeded(work, "arg_proj")
+            one, two = "__probe_project_one", "__probe_project_two"
+            for name in (one, two):
+                os.makedirs(os.path.join(work, name, ".git"))
+                with open(os.path.join(work, name, "notes.md"), "wb") as fh:
+                    fh.write(b"a source file")
+            n = lambda: ix.check_projects()["counts"]["CONFLICT"]
+            before = n()
+            for name in (one, two):
+                ix.remember("the deploy window of " + name, key="__probe_label_" + name, object=name, project=name,
+                            source={"doc": os.path.join(work, name, "notes.md")})
+            ix.flush()
+            good = n() == before
+            ix.remember("the retry limit is 3", key="__probe_label_wrong", object="3", project=one,
+                        source={"doc": os.path.join(work, two, "notes.md")})
+            ix.flush()
+            return good, n() == before
+
         argument_catalogue = [
+            ("a memory labelled with another project's name", "check_projects", _a_projects,
+             "a project label that contradicts the folder its source file lies in"),
             ("a signed record edited after signing", "verify_attestations", _a_attestations,
              "an attested text changed after the signature was taken"),
             ("an untrusted record reaching the top k", "selection_integrity", _a_selection,
@@ -7712,7 +7759,54 @@ class Inspeximus:
                         else "this commitment would verify clean and still tell you nothing about "
                              "%s: it does not cover %s" % (predicate, ", ".join(missing)))}
 
-    def check_sources(self, resolver=None, project: str | None = None) -> dict:
+    def check_projects(self) -> dict:
+        """Does each memory's project label agree with where its source lies? (3.28.0)
+
+        The project filter trusts the label it was given at write time. This compares the label with evidence that did
+        not come from the label: the folders of the source file, from the main checkout of its git worktree down. They
+        are kept at write time, and read from the file for a record that has none. Read-only; no model.
+
+          CONFLICT      the source lies in a folder named like ANOTHER project of this store, and in none named like the
+                        label. Listed in `conflicts` with both names. A person decides which one is right
+          AGREES        a source folder carries the label
+          NOT_NAMED     the source is in a git worktree, and no folder carries the name of any project of this store
+          UNLABELLED    no project label. When the source names one, the record is listed in `suggested`
+          NO_EVIDENCE   no source, or no local file in a git worktree to read it from
+
+        `ok` is False on any conflict, and also when no record could be compared: an empty check is not a pass.
+        A label and a source that are BOTH wrong agree with each other, and nothing here can see that."""
+        from . import _sources
+        rows = [r for r in self._tenant_rows() if r.get("status") == "active"]
+        labels = {_project_of(r) for r in rows} - {None}
+        counts = dict.fromkeys(("CONFLICT", "AGREES", "NOT_NAMED", "UNLABELLED", "NO_EVIDENCE"), 0)
+        conflicts, suggested = [], []
+        for r in rows:
+            label = _project_of(r)
+            names = (r.get("meta") or {}).get("source_folders") or _sources.folders(Inspeximus._raw_source(r))
+            if label is None:
+                counts["UNLABELLED"] += 1
+                named = names and _sources.contradicts("\0", names, lambda: labels)
+                if named:
+                    suggested.append({"id": r.get("id"), "project": named})
+                continue
+            if not names:
+                counts["NO_EVIDENCE"] += 1
+                continue
+            other = _sources.contradicts(label, names, lambda: labels)
+            if other:
+                counts["CONFLICT"] += 1
+                conflicts.append({"id": r.get("id"), "key": r.get("key"), "project": label, "source_project": other})
+            elif str(label).casefold() in {n.casefold() for n in names}:
+                counts["AGREES"] += 1
+            else:
+                counts["NOT_NAMED"] += 1
+        compared = counts["CONFLICT"] + counts["AGREES"]
+        return {"ok": bool(compared) and not conflicts,
+                "verdict": "CONFLICT" if conflicts else "CLEAN" if compared else "NOTHING_COMPARED",
+                "records": len(rows), "compared": compared, "counts": counts,
+                "conflicts": conflicts[:200], "suggested": suggested[:200]}
+
+    def check_sources(self, resolver=None, project: str | None = None, worktree: str | None = None) -> dict:
         """Has the SOURCE each memory came from changed, or gone? Returns a report, never a boolean.
 
         WHY THIS EXISTS, and it is a gap we measured on ourselves rather than imagined. Decay in this
@@ -7752,15 +7846,26 @@ class Inspeximus:
 
         `project` scopes the report the way `recall(project=...)` scopes the pool: that project's records
         plus every unstamped one. Without it the report covers every project in the store.
+
+        `worktree` is the directory the reader works in; the default is the working directory (3.28.0). A relative
+        locator is read against it. An absolute locator that lies in ANOTHER git worktree of the same repository is read
+        in this one, and its id is listed in `read_in_this_worktree`: two worktrees can share a HEAD and still hold
+        different files. If the file exists only in the other worktree, the verdict is UNRESOLVED_HERE.
+
+        A difference in line endings alone is FRESH, and the id is listed in `line_endings_only`: a checkout that
+        converts them (git's core.autocrlf) changes every digest and no content. With a `resolver`, the bytes it
+        returns are compared the same way and no path is changed.
         """
+        from . import _sources
         counts = {"FRESH": 0, "DRIFTED": 0, "ORPHANED": 0, "UNCHECKABLE": 0, "UNBOUND_CAPTURE": 0,
                   "NOT_BINDABLE": 0, "UNRESOLVED_HERE": 0}
         #
         drifted, orphaned, unbound_capture, unresolved_here = [], [], [], []
+        line_endings_only, read_here = [], []
         bound = 0
         # THE BASE EVERY RELATIVE LOCATOR IS JUDGED AGAINST, captured once and REPORTED, because a
         # verdict that depends on it is not auditable without it. See the ORPHANED branch below.
-        resolution_base = os.getcwd()
+        resolution_base = os.path.abspath(worktree) if worktree else os.getcwd()
         relative_locators = 0
         # SCOPED, unlike verify_attestations. That one is store-level because relocation between
         # tenants is only visible whole-store; drift is per-record and per-source, so a tenant's
@@ -7804,11 +7909,22 @@ class Inspeximus:
             _addressable = bool(resolver) or (isinstance(doc, str) and os.path.isabs(doc))
             if not resolver and isinstance(doc, str) and not os.path.isabs(doc):
                 relative_locators += 1
+            _moved = False
             try:
-                blob = resolver(doc) if resolver else (
-                    Path(doc).read_bytes() if os.path.exists(doc) else None)
+                if resolver:
+                    blob = resolver(doc)
+                else:
+                    _path, _moved = _sources.locate(doc, resolution_base)
+                    blob = Path(_path).read_bytes() if os.path.exists(_path) else None
+                    if _moved:
+                        read_here.append(r.get("id"))
+                        if blob is None and os.path.exists(doc):
+                            _addressable = False      # it exists, in a worktree the reader is not in
             except Exception:
                 blob = None
+            _same, _eol = _sources.compare(fp, _sources.digests(blob)) if blob is not None else (None, False)
+            if _eol:
+                line_endings_only.append(r.get("id"))
             if blob is None:
                 # "THE SOURCE IS GONE" AND "I COULD NOT ADDRESS IT FROM HERE" ARE DIFFERENT CLAIMS,
                 # and only the first is ORPHANED. Measured on our own store 2026-08-29: the same
@@ -7847,9 +7963,9 @@ class Inspeximus:
             if (r.get("meta") or {}).get("source_moved_before_capture"):
                 counts["UNBOUND_CAPTURE"] += 1
                 unbound_capture.append(r.get("id"))
-                if hashlib.sha256(blob).hexdigest() != fp:
+                if _same != _sources.FRESH:
                     drifted.append(r.get("id"))
-            elif hashlib.sha256(blob).hexdigest() == fp:
+            elif _same == _sources.FRESH:
                 counts["FRESH"] += 1
             else:
                 counts["DRIFTED"] += 1
@@ -7962,6 +8078,8 @@ class Inspeximus:
             # HOW MUCH OF THIS REPORT MOVES IF THE CALLER MOVES. Zero means every verdict here is
             # base-independent and can be compared across machines and runs.
             "relative_locators": relative_locators,
+            "read_in_this_worktree": read_here[:200],
+            "line_endings_only": line_endings_only[:200],
             # A capture whose source had already moved is a finding, not a note: the memory is bound
             # to bytes that are not on disk and never will be again, so nothing here can re-verify
             # what produced it. Folding it into `ok` is the difference between reporting the state
@@ -13506,7 +13624,7 @@ class Inspeximus:
             out["sources_unknown"] = unknown
         return out
 
-    def verify_witness(self, w: dict, resolver=None) -> dict:
+    def verify_witness(self, w: dict, resolver=None, worktree: str | None = None) -> dict:
         """Check a hydration witness against the store as it is NOW. digest_match=True means the store
         is byte-for-byte in the state the witness pinned (no write, supersession, revert, or erasure has
         happened since); False means the answer that carried this witness reflects a PRIOR revision —
@@ -13514,7 +13632,8 @@ class Inspeximus:
 
         A witness built with `bind_sources=True` also re-reads the SOURCES it pinned, which is the
         VERIFY -> USE window: the store can be untouched while the world the memory describes has
-        moved. `resolver(doc) -> bytes|None` fetches non-file sources, exactly as in check_sources.
+        moved. `resolver(doc) -> bytes|None` fetches non-file sources, exactly as in check_sources, and
+        `worktree` decides where a source is read, exactly as there.
 
         THE TWO ANSWERS STAY SEPARATE, because collapsing them is the defect this whole line of work
         came from: `digest_match` is about the STORE, `sources_match` is about the WORLD, and one
@@ -13549,20 +13668,22 @@ class Inspeximus:
         out["valid"] = out["digest_match"] and _tip_ok
 
         if "sources" in w:
+            from . import _sources
             pinned = w.get("sources") or {}
             moved, orphaned, matched = [], [], 0
             for rid, s in pinned.items():
                 doc = (s or {}).get("doc")
                 try:
+                    _path = _sources.locate(doc, worktree)[0] if doc and not resolver else doc
                     blob = resolver(doc) if resolver else (
-                        Path(doc).read_bytes() if doc and os.path.exists(doc) else None)
+                        Path(_path).read_bytes() if _path and os.path.exists(_path) else None)
                 except Exception:
                     blob = None
                 if blob is None:
                     # NOT a match and NOT a mismatch. A source that cannot be re-read answers the
                     # question with silence, and silence must not read as pass.
                     orphaned.append(rid)
-                elif hashlib.sha256(blob).hexdigest() == (s or {}).get("sha256"):
+                elif _sources.compare((s or {}).get("sha256"), _sources.digests(blob))[0] == _sources.FRESH:
                     matched += 1
                 else:
                     moved.append(rid)
@@ -16252,7 +16373,8 @@ class Inspeximus:
                rerank_by: str | None = None, resolve_conflicts: bool = False,
                suppress_stale_values: bool = False, project: str | None = None,
                observe: bool = True, include_quarantined: bool = False,
-               include_archive: bool = False, project_only: bool = False) -> list[dict]:
+               include_archive: bool = False, project_only: bool = False,
+               worktree: str | None = None) -> list[dict]:
         """Top-k memories by RELEVANCE × VALUE — high-value memories outrank merely-similar ones.
         Memories the dream pass flagged as hubs (universal matchers) are skipped unless include_hubs.
 
@@ -16283,8 +16405,19 @@ class Inspeximus:
         project=None to search across every project (the "I know I wrote this somewhere" query).
         Which project an unstamped memory belongs to is UNKNOWN (3.28.0). Each such hit therefore carries
         `project_unknown: True`, and at EQUAL relevance the project's own memories are ranked before it.
-        A more relevant unstamped memory still comes first. `project_only=True` leaves unstamped memories out:
+        A more relevant unstamped memory still comes first. `project_only=True` leaves unstamped memories out, and those with a `project_conflict`:
         use it for the set that is allowed to drive an action. It needs `project`, and raises ValueError without it.
+
+        With `project=`, a hit whose source lies in the folder of ANOTHER project of this store, and not in its own,
+        carries `project_conflict: <that project>` (3.28.0): its label may be wrong. At equal relevance it comes after
+        the project's own memories. `check_projects()` lists every such record, also those another project is missing.
+
+        A hit whose source file no longer matches what the memory was written from carries `source_status`
+        (3.28.0): DRIFTED (it changed), ORPHANED (it is gone), UNRESOLVED_HERE (it exists only in another git worktree
+        of this repository) or NOT_CHECKED (a file over 16 MB, a network share, or a file that cannot be read). READ THE SOURCE AGAIN
+        before you act on such a hit. The key is absent when the source matches, and also when there was nothing to
+        compare, so its absence is not proof: `check_sources()` counts what could be checked. `worktree` is the
+        directory you work in; the default is the working directory. Order and membership do not change.
 
         influence_only (OPT-IN, default False -> zero behavior change): restrict the result to CORROBORATED
         memories — those that meet the same bar inspeximus uses for episodic->semantic GRADUATION (an EARNED
@@ -16888,15 +17021,33 @@ class Inspeximus:
         # AT EQUAL RELEVANCE, THE NAMED PROJECT FIRST (3.28.0). An unstamped record may belong to another project, and
         # with nothing in the query to separate them the write order decided which one was served. Only the places
         # held by equally relevant records are refilled, so a more relevant unstamped record keeps its rank.
+        # A LABEL THE SOURCE CONTRADICTS IS NOT A LABEL TO PREFER (3.28.0). `project_only` leaves such a record out;
+        # otherwise it is ranked with the unstamped ones and the hit says `project_conflict`. Read here, not in the pool:
+        # the pool is kept between recalls, and a label written later can start a contradiction.
+        _conflicts: dict = {}
+        if project is not None and scored:
+            _labels: list = []
+
+            def _known():
+                if not _labels:
+                    _labels.append({_project_of(x) for x in self._tenant_rows() if x.get("status") == "active"})
+                return _labels[0]
+            for _t in scored:
+                if (_t[2].get("meta") or {}).get("source_folders"):
+                    _c = _project_conflict(_t[2], _known)
+                    if _c:
+                        _conflicts[_t[2]["id"]] = _c
+            if project_only and _conflicts:
+                scored = [_t for _t in scored if _t[2]["id"] not in _conflicts]
         if project is not None and not project_only and len(scored) > 1:
             _groups: dict = {}
             for _i, _t in enumerate(scored):
                 _groups.setdefault(round(_t[1], 9), []).append(_i)
             for _places in _groups.values():
                 _rows = [scored[_i] for _i in _places]
-                _own = [t for t in _rows if _project_of(t[2]) is not None]
+                _own = [t for t in _rows if _project_of(t[2]) is not None and t[2].get("id") not in _conflicts]
                 if _own and len(_own) != len(_rows):
-                    for _i, _t in zip(_places, _own + [t for t in _rows if _project_of(t[2]) is None]):
+                    for _i, _t in zip(_places, _own + [t for t in _rows if not any(t is o for o in _own)]):
                         scored[_i] = _t
         # A keyword-stuffed record never outranks an unflagged one: a stable partition, so the order
         # inside each group is the score order above. A penalty on the score would leave the stuffed
@@ -17121,6 +17272,12 @@ class Inspeximus:
             if _key == self.SESSION_DIGEST_KEY:
                 # A digest stores ids (A-04); the reader gets its entries as the live store has them.
                 _o["text"] = self._digest_live_text(r)
+            if _o["source"] and (r.get("meta") or {}).get("source_sha256"):
+                _st = _source_status(r, worktree)
+                if _st:
+                    _o["source_status"] = _st
+            if r["id"] in _conflicts:
+                _o["project_conflict"] = _conflicts[r["id"]]      # its source lies in that project's folder
             if project is not None and _project_of(r) is None:
                 _o["project_unknown"] = True      # present only when true: nothing says this memory is about `project`
             if (r.get("status") or "") == "superseded":
@@ -21687,6 +21844,7 @@ class _TenantView:
     # tenant's verify_witness to invalid -- a false alarm on a shared store is how a real one gets
     # ignored. Found while adding bind_sources, which inherited it.
     def witness(self, *a, **k):             return Inspeximus.witness(self, *a, **k)
+    def check_projects(self, *a, **k):      return Inspeximus.check_projects(self, *a, **k)
     def verify_witness(self, *a, **k):      return Inspeximus.verify_witness(self, *a, **k)
     # REBOUND THE DAY IT WAS WRITTEN, by the sweep rather than by me remembering. `_bind_sources`
     # reads records, and a private helper reached through `__getattr__` runs PARENT-bound -- so a

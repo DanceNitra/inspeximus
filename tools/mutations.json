@@ -1500,8 +1500,8 @@
  {
   "name": "the recall block drops its per-record bound",
   "file": "inspeximus/claude_code.py",
-  "old": "        out += [_subject(subjects, f\"  * {_injected(d['text'], 480)}\", d) for d in decisions]",
-  "new": "        out += [_subject(subjects, f\"  * {d['text']}\", d) for d in decisions]",
+  "old": "        out += [_subject(subjects, f\"  * {_injected(d['text'], 480)}{_source_note(d, cwd)}\", d) for d in decisions]",
+  "new": "        out += [_subject(subjects, f\"  * {d['text']}{_source_note(d, cwd)}\", d) for d in decisions]",
   "tests": [
    "tests/test_claude_code_recall_surfaces_decisions.py"
   ]
@@ -16733,6 +16733,213 @@
   "new": "    if False:",
   "tests": [
    "tests/test_one_key_in_two_projects.py"
+  ]
+ },
+ {
+  "name": "3.28 sources: an absolute source is read in the worktree that wrote it",
+  "file": "inspeximus/_sources.py",
+  "old": "_norm(theirs) != _norm(mine) and _repository(theirs) == _repository(mine)",
+  "new": "False",
+  "tests": [
+   "tests/test_a_source_is_checked_in_the_worktree_you_are_in.py"
+  ]
+ },
+ {
+  "name": "3.28 sources: any repository counts as a worktree of this one",
+  "file": "inspeximus/_sources.py",
+  "old": " and _repository(theirs) == _repository(mine)",
+  "new": "",
+  "tests": [
+   "tests/test_a_source_is_checked_in_the_worktree_you_are_in.py"
+  ]
+ },
+ {
+  "name": "3.28 sources: a crafted .git file redirects the read",
+  "file": "inspeximus/_storelink.py",
+  "old": "        if _norm(back) != _norm(os.path.join(os.path.realpath(root), \".git\")):\n            return None\n        if os.path.basename(common)",
+  "new": "        if os.path.basename(common)",
+  "tests": [
+   "tests/test_a_source_is_checked_in_the_worktree_you_are_in.py"
+  ]
+ },
+ {
+  "name": "3.28 sources: line endings alone are drift",
+  "file": "inspeximus/_sources.py",
+  "old": "    if b\"\\0\" in blob or b\"\\n\" not in blob:",
+  "new": "    if True:",
+  "tests": [
+   "tests/test_a_source_is_checked_in_the_worktree_you_are_in.py"
+  ]
+ },
+ {
+  "name": "3.28 sources: binary content is normalized",
+  "file": "inspeximus/_sources.py",
+  "old": "    if b\"\\0\" in blob or b\"\\n\" not in blob:",
+  "new": "    if b\"\\n\" not in blob:",
+  "tests": [
+   "tests/test_a_source_is_checked_in_the_worktree_you_are_in.py"
+  ]
+ },
+ {
+  "name": "3.28 sources: recall serves a changed source with no mark",
+  "file": "inspeximus/core.py",
+  "old": "                    _o[\"source_status\"] = _st",
+  "new": "                    pass",
+  "tests": [
+   "tests/test_a_source_is_checked_in_the_worktree_you_are_in.py"
+  ]
+ },
+ {
+  "name": "3.28 sources: a file only the other worktree has is called gone",
+  "file": "inspeximus/core.py",
+  "old": "                            _addressable = False      #",
+  "new": "                            pass      #",
+  "tests": [
+   "tests/test_a_source_is_checked_in_the_worktree_you_are_in.py"
+  ]
+ },
+ {
+  "name": "3.28 sources: the recall digest cache ignores the modification time",
+  "file": "inspeximus/_sources.py",
+  "old": "key = (path, st.st_size, st.st_mtime_ns)",
+  "new": "key = path",
+  "tests": [
+   "tests/test_a_source_is_checked_in_the_worktree_you_are_in.py"
+  ]
+ },
+ {
+  "name": "3.28 sources: recall touches a network share",
+  "file": "inspeximus/_sources.py",
+  "old": "            return NOT_CHECKED                      #",
+  "new": "            pass                      #",
+  "tests": [
+   "tests/test_a_source_is_checked_in_the_worktree_you_are_in.py"
+  ]
+ },
+ {
+  "name": "3.28 sources: the witness reads the writer's worktree",
+  "file": "inspeximus/core.py",
+  "old": "_sources.locate(doc, worktree)[0] if doc and not resolver else doc",
+  "new": "doc",
+  "tests": [
+   "tests/test_a_source_is_checked_in_the_worktree_you_are_in.py"
+  ]
+ },
+ {
+  "name": "3.28 sources: the prompt hook drops the source note",
+  "file": "inspeximus/claude_code.py",
+  "old": "        return note(verdict)\n",
+  "new": "        return \"\"\n",
+  "tests": [
+   "tests/test_a_source_is_checked_in_the_worktree_you_are_in.py"
+  ]
+ },
+ {
+  "name": "3.28 sources: the MCP hit drops the source status",
+  "file": "inspeximus/mcp_server.py",
+  "old": "    if rec.get(\"source_status\"):",
+  "new": "    if False:",
+  "tests": [
+   "tests/test_a_source_is_checked_in_the_worktree_you_are_in.py"
+  ]
+ },
+ {
+  "name": "3.28 project check: a project no folder names is a conflict anyway",
+  "file": "inspeximus/_sources.py",
+  "old": "    if str(label).casefold() in have:\n        return None\n",
+  "new": "    if False:\n        return None\n",
+  "tests": [
+   "tests/test_a_project_label_is_checked_against_its_source.py"
+  ]
+ },
+ {
+  "name": "3.28 project check: the widest folder wins over the deepest",
+  "file": "inspeximus/_sources.py",
+  "old": "for n in reversed(names) if n.casefold() in known",
+  "new": "for n in names if n.casefold() in known",
+  "tests": [
+   "tests/test_a_project_label_is_checked_against_its_source.py"
+  ]
+ },
+ {
+  "name": "3.28 project check: the main checkout is not a source folder",
+  "file": "inspeximus/_sources.py",
+  "old": "[os.path.basename(main_checkout(root) or root), os.path.basename(root)]",
+  "new": "[os.path.basename(root)]",
+  "tests": [
+   "tests/test_a_project_label_is_checked_against_its_source.py"
+  ]
+ },
+ {
+  "name": "3.28 project check: the source folders are not kept at write time",
+  "file": "inspeximus/core.py",
+  "old": "                    rec[\"meta\"][\"source_folders\"] = _names",
+  "new": "                    pass",
+  "tests": [
+   "tests/test_a_project_label_is_checked_against_its_source.py"
+  ]
+ },
+ {
+  "name": "3.28 project check: the writer can set the source folders",
+  "file": "inspeximus/core.py",
+  "old": "    \"source_folders\",\n",
+  "new": "",
+  "tests": [
+   "tests/test_a_project_label_is_checked_against_its_source.py"
+  ]
+ },
+ {
+  "name": "3.28 project check: project_only serves a contradicted memory",
+  "file": "inspeximus/core.py",
+  "old": "            if project_only and _conflicts:",
+  "new": "            if False:",
+  "tests": [
+   "tests/test_a_project_label_is_checked_against_its_source.py"
+  ]
+ },
+ {
+  "name": "3.28 project check: a contradicted memory ties with the project's own",
+  "file": "inspeximus/core.py",
+  "old": " and t[2].get(\"id\") not in _conflicts]",
+  "new": "]",
+  "tests": [
+   "tests/test_a_project_label_is_checked_against_its_source.py"
+  ]
+ },
+ {
+  "name": "3.28 project check: the hit does not say project_conflict",
+  "file": "inspeximus/core.py",
+  "old": "            if r[\"id\"] in _conflicts:",
+  "new": "            if False:",
+  "tests": [
+   "tests/test_a_project_label_is_checked_against_its_source.py"
+  ]
+ },
+ {
+  "name": "3.28 project check: an empty project check passes",
+  "file": "inspeximus/core.py",
+  "old": "\"ok\": bool(compared) and not conflicts,",
+  "new": "\"ok\": not conflicts,",
+  "tests": [
+   "tests/test_a_project_label_is_checked_against_its_source.py"
+  ]
+ },
+ {
+  "name": "3.28 project check: a tenant view checks every tenant's projects",
+  "file": "inspeximus/core.py",
+  "old": "    def check_projects(self, *a, **k):      return Inspeximus.check_projects(self, *a, **k)\n",
+  "new": "",
+  "tests": [
+   "tests/test_a_project_label_is_checked_against_its_source.py"
+  ]
+ },
+ {
+  "name": "3.28 project check: the MCP hit drops project_conflict",
+  "file": "inspeximus/mcp_server.py",
+  "old": "    if rec.get(\"project_conflict\"):",
+  "new": "    if False:",
+  "tests": [
+   "tests/test_a_project_label_is_checked_against_its_source.py"
   ]
  }
 ]

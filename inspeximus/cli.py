@@ -2032,8 +2032,9 @@ def _main(argv, seen):
         elif not hits:
             print("(nothing in memory for that query)")
         else:
+            from ._sources import note
             for h in hits:
-                print(f"- {h.get('text','')}")
+                print(f"- {h.get('text','')}{note(h.get('source_status'))}")
 
     elif a.cmd == "recall-iterative":
         # The two-phase loop, shaped for a shell. The library's recall_iterative() takes a CALLABLE, which a

@@ -95,7 +95,7 @@
    "decision_syncs": 0,
    "partition_registry_reads": 0,
    "guard_shape_scans": 0,
-   "tracked_gets": 20500
+   "tracked_gets": 21500
   },
   "seconds_median": 1.4341,
   "seconds_min": 1.3272,
@@ -237,7 +237,7 @@
    "decision_syncs": 51,
    "partition_registry_reads": 0,
    "guard_shape_scans": 500,
-   "tracked_gets": 182576
+   "tracked_gets": 183576
   },
   "seconds_median": 15.772,
   "seconds_min": 15.4605,
@@ -271,7 +271,7 @@
    "decision_syncs": 51,
    "partition_registry_reads": 0,
    "guard_shape_scans": 500,
-   "tracked_gets": 28001
+   "tracked_gets": 29001
   },
   "seconds_median": 16.8624,
   "seconds_min": 16.6849,
@@ -510,7 +510,7 @@
    "decision_syncs": 0,
    "partition_registry_reads": 0,
    "guard_shape_scans": 0,
-   "tracked_gets": 21832,
+   "tracked_gets": 21836,
    "token_builds": 1202
   },
   "seconds_median": 0.1231,
@@ -545,7 +545,7 @@
    "decision_syncs": 0,
    "partition_registry_reads": 0,
    "guard_shape_scans": 0,
-   "tracked_gets": 24432,
+   "tracked_gets": 24436,
    "foreign_stamps": 0,
    "token_builds": 1402,
    "rows_parsed": 1400,
@@ -705,7 +705,7 @@
    "decision_syncs": 0,
    "partition_registry_reads": 0,
    "guard_shape_scans": 0,
-   "tracked_gets": 21200
+   "tracked_gets": 22800
   },
   "seconds_median": 2.5425,
   "seconds_min": 2.4088,

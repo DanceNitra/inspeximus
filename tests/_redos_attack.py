@@ -372,6 +372,10 @@ def attack(fn, units):
             k, first = max(1, 250 // len(unit)), 0.0
             while True:
                 first = _best(fn, pre + unit * k + suf, reps=1)
+                # One reading is one scheduler stall away from a verdict (CI run 51261467342, `core._EX_HEAD`, linear), so
+                # a slow reading is read twice more and the minimum decides. A pattern that explodes is slow every time.
+                if first > SLOW_SECONDS:
+                    first = min(first, _best(fn, pre + unit * k + suf, reps=2))
                 if first > SLOW_SECONDS:                # no linear pattern takes half a second below 20,000 characters
                     return pre + unit, suf, [(len(unit) * k, first)], (pre, unit)
                 if k >= target or first >= SCREEN_SECONDS:

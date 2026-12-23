@@ -378,3 +378,20 @@ def test_no_pattern_in_the_package_grows_worse_than_linear(collected):
         if r:
             worse.append("%s %r on %r: %s" % (where, pat[:70], r[0], [(c, round(t, 3)) for c, t in r[2]]))
     assert not worse, "\n".join(worse)
+
+
+def test_one_stall_is_not_a_slow_pattern_and_a_slow_pattern_still_is(monkeypatch):
+    """CI run 51261467342: one stalled call on a linear pattern was the verdict. The control is slow on every call."""
+    now, stalls = [0.0], []
+    monkeypatch.setattr(ra.time, "perf_counter", lambda: now[0])
+
+    def once(s):
+        stall = len(s) > 5000 and not stalls
+        if stall:
+            stalls.append(1)
+        now[0] += 0.8 if stall else len(s) * 1e-7
+
+    def always(s):
+        now[0] += 0.8 if len(s) > 5000 else len(s) * 1e-7
+    assert ra.attack(once, [("", "a")]) is None and stalls, "the stall never happened, so nothing was tested"
+    assert ra.attack(always, [("", "a")]), "a pattern that is slow every time is no longer flagged"

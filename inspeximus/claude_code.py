@@ -1728,7 +1728,7 @@ def recall(ev, store=None, decision_store=None, count_foreign=None):
     m = store(cwd)
     # Counted BEFORE the recall: assessing a row drops the stamp it cannot verify from the handle.
     _LAST_STORES[:] = [(str(getattr(m, "path", "") or ""), False, count_foreign(m))]   # the project store only
-    hits = _read(m, lambda h: h.recall(q, k=16))
+    hits = _read(m, lambda h: h.recall(q, k=16, worktree=cwd))
     def has(h, tag):
         return tag in (h.get("tags") or [])
     # STANDING DECISIONS ARE NOT SEARCHED FOR, THEY ARE ENUMERATED. Similarity is the wrong instrument
@@ -1779,7 +1779,8 @@ def recall(ev, store=None, decision_store=None, count_foreign=None):
                 else:
                     from ._surface import open_store
                     em = open_store(ext, resolve=False)
-                extra, ranked = _read(em, lambda h: (list(h.decisions_in_force(limit=4)), h.recall(q, k=8)))
+                extra, ranked = _read(em, lambda h: (list(h.decisions_in_force(limit=4)),
+                                                     h.recall(q, k=8, worktree=cwd)))
                 extra += [h for h in ranked if has(h, "decision")]
                 have = {d.get("id") for d in decisions}
                 for e in _renderable(extra):
@@ -1798,13 +1799,13 @@ def recall(ev, store=None, decision_store=None, count_foreign=None):
         # typing. The block is a POINTER -- the subject plus the head of the `because` is what makes an
         # agent stop and go read the record, and the full text is one `recall` away. Measured: 18,032
         # bytes unbounded against ~4 KB at this cap, on the same eight decisions.
-        out += [_subject(subjects, f"  * {_injected(d['text'], 480)}", d) for d in decisions]
+        out += [_subject(subjects, f"  * {_injected(d['text'], 480)}{_source_note(d, cwd)}", d) for d in decisions]
     if knowledge:
         out.append("curated knowledge (from memory):")
-        out += [_subject(subjects, f"  = {_injected(k['text'])}", k) for k in knowledge]
+        out += [_subject(subjects, f"  = {_injected(k['text'])}{_source_note(k, cwd)}", k) for k in knowledge]
     if mechanics:
         out.append("recent mechanics (files/commands):")
-        out += [_subject(subjects, f"  - {_injected(mm['text'])}", mm) for mm in mechanics]
+        out += [_subject(subjects, f"  - {_injected(mm['text'])}{_source_note(mm, cwd)}", mm) for mm in mechanics]
     notice = _secrets_notice(cwd, m)
     ask = _star_ask(cwd)
     if out or notice or ask:
@@ -1812,6 +1813,23 @@ def recall(ev, store=None, decision_store=None, count_foreign=None):
               ("[inspeximus] relevant project memory (deterministic, corrections already applied):\n"
                + "\n".join(out)) if out else "",
               notice, system_message=ask)
+
+
+def _source_note(record, cwd) -> str:
+    """The words after a line whose source file no longer matches it, or "" (3.28.0). A recall hit carries its verdict; a
+    decision enumerated by `decisions_in_force` is a stored record, so it is compared here, against the session's `cwd`:
+    the prompt daemon runs in another directory."""
+    try:
+        verdict = dict.get(record, "source_status")
+        if verdict is None and (dict.get(record, "meta") or {}).get("source_sha256"):
+            from ._sources import status
+            verdict = status(record, cwd)
+        if verdict is None:
+            return ""
+        from ._sources import note
+        return note(verdict)
+    except Exception:                                   # noqa: BLE001 -- fail open: the line is printed without the note
+        return ""
 
 
 def _subject(subjects, line, record):
@@ -2559,11 +2577,11 @@ def pre_tool_use(ev):
     if lines or blocks:
         try:
             m = _store(ev.get("cwd") or os.getcwd())
-            for h in (m.recall(subject[:400], k=2,
+            for h in (m.recall(subject[:400], k=2, worktree=ev.get("cwd") or os.getcwd(),
                                where={"tags": {"$contains": "decision"}}) or []):
                 t = " ".join((h.get("text") or "").split())
                 if t:
-                    hits.append(_subject(hit_subjects, "  - " + t[:200], h))
+                    hits.append(_subject(hit_subjects, "  - " + t[:200] + _source_note(h, ev.get("cwd")), h))
         except Exception:
             pass
         # A decision this session was already shown beside an earlier action is not repeated (3.22, _seen.py). The

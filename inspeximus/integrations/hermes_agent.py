@@ -238,6 +238,9 @@ def _make_class(base):
                 # `deploy::target`, the context said `- The deploy target is prod-7`, and the agent
                 # reported it could not name the key. A key-less record keeps the bare text.
                 key = str(h.get("key", "") or "").strip()
+                if h.get("source_status"):                       # its source file changed or is gone (3.28.0)
+                    from inspeximus._sources import note
+                    text += note(h["source_status"])
                 lines.append("[%s] %s" % (key, text) if key else text)
             return lines
 

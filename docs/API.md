@@ -149,6 +149,38 @@ project, and a write with no stamp retires every project's value for that key. B
 two named projects. A value retired that way stays retired after the upgrade: `history(key)` shows it, and writing the
 decision again restores it.
 
+**Does the project label agree with the source? (3.28.0)** `check_projects()` compares each memory's `project` with the
+folders its source file lies in, from the main checkout of the git worktree down. The folders are kept when the memory is
+written, so they do not depend on the label.
+
+| Count | Meaning |
+|---|---|
+| `CONFLICT` | The source lies in a folder named like another project of this store, and in none named like the label. |
+| `AGREES` | A source folder carries the label. |
+| `NOT_NAMED` | No source folder carries the name of any project of this store. A project can have any name. |
+| `UNLABELLED` | The memory has no project. `suggested` lists the project that its source names. |
+| `NO_EVIDENCE` | The memory has no local source file in a git worktree. |
+
+`conflicts` lists both names, and a person decides which one is right. `recall(project=...)` marks such a hit with
+`project_conflict`, ranks it after the project's own memories at equal relevance, and leaves it out with
+`project_only=True`. A label and a source that are both wrong agree with each other: this check cannot see that. The MCP tool
+`check_sources(projects=True)` returns the same report in `project_labels`.
+
+**Is the source still what the memory was written from? (3.28.0)** When `remember(source={"doc": <path>})` names a file,
+the store keeps its digest. `recall` compares the file again and adds `source_status` to a hit that no longer matches:
+
+| `source_status` | Meaning |
+|---|---|
+| `DRIFTED` | The file changed. Read it again before you act on the memory. |
+| `ORPHANED` | The file is gone. |
+| `UNRESOLVED_HERE` | The file exists only in another git worktree of this repository. |
+| `NOT_CHECKED` | The file is over 16 MB, is on a network share, or cannot be read. |
+
+The file is read in the worktree you work in. Two worktrees can be at the same commit and hold different files. The
+default is the working directory; pass `worktree=` to `recall`, `check_sources` or `verify_witness` to name another one.
+The comparison covers the whole file, so an edit to one function also marks a memory about another function in that file.
+No `source_status` is not proof that the source matches: `check_sources()` counts what could be compared.
+
 ## Claude Code: deterministic auto-capture memory (1.10.0)
 
 One command turns inspeximus into persistent memory for Claude Code, the same auto-capture the popular coding-memory

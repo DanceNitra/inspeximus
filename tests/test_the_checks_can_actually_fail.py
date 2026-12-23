@@ -460,7 +460,7 @@ def test_coverage_is_15_of_24_and_names_what_is_left():
     """The number a reader asks for. Untested is not the same as working, so the remaining nine are
     named rather than rounded away."""
     s = _receipted().audit_the_audits()["surfaces"]
-    assert s["available"] == 25, s
+    assert s["available"] == 26, s
     assert s["probed"] >= 15, s
     for name in LEDGER_SURFACES + PURE_SURFACES:
         assert name not in s["unprobed"], name
@@ -533,9 +533,9 @@ def test_every_surface_has_a_probe():
     grows a verification surface without a probe for it goes back to claiming what it has not
     shown."""
     s = _receipted().audit_the_audits()["surfaces"]
-    assert s["available"] == 25, s
+    assert s["available"] == 26, s
     assert s["unprobed"] == [], s["unprobed"]
-    assert s["probed"] == 25, s
+    assert s["probed"] == 26, s
 
 
 ARGUMENT_SURFACES_FULL = ARGUMENT_SURFACES + [
@@ -543,6 +543,7 @@ ARGUMENT_SURFACES_FULL = ARGUMENT_SURFACES + [
     "selection_integrity",
     "erasure_audit",
     "convergence_report",
+    "check_projects",
 ]
 
 
@@ -568,6 +569,10 @@ def test_the_last_four_surfaces_are_probed_and_pass():
      lambda self, target, _by_id=None: {"adjudicated": False}, "CONTROL_FAILED"),
     ("erasure_audit",
      lambda self, subject=None, values=None: {"advisory": [{"kind": "always"}]}, "CONTROL_FAILED"),
+    ("check_projects",
+     lambda self: {"counts": {"CONFLICT": 0}}, "MISSED"),
+    ("check_projects",
+     lambda self: {"counts": {"CONFLICT": len(self.items)}}, "CONTROL_FAILED"),
 ])
 def test_the_last_four_probes_can_fail_in_both_directions(surface, fake, want):
     """A surface that always passes must score MISSED. One that always flags must score
