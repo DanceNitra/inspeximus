@@ -215,3 +215,31 @@ def test_the_run_end_guard_fails_a_run_that_wrote_the_real_home(tmp_path):
     assert "THIS RUN CHANGED THE REAL HOME" in r.stdout and "written-by-a-test.json" in r.stdout, r.stdout[-600:]
     assert "gov_0_selftest" in r.stdout and "new files in the real key home" in r.stdout, \
         "the run-end line did not name the leaked head's writer"
+
+
+def test_a_live_session_clears_a_session_set(_no_test_writes_the_real_home):
+    """The inner half of the test below: it stands for a live session that removes one file of `seen/`."""
+    if os.environ.get("HOME_GUARD_SELFTEST") != "seen":
+        pytest.skip("only runs inside test_the_run_end_guard_knows_the_age_of_a_removed_session_set")
+    os.unlink(os.path.join(_no_test_writes_the_real_home["real"], "AppData", "Roaming", "inspeximus", "seen", "a.json"))
+
+
+@pytest.mark.parametrize("age_days, code", [(8, 0), (1, 1)])
+def test_the_run_end_guard_knows_the_age_of_a_removed_session_set(tmp_path, age_days, code):
+    """The run-end hook passes the ages it read at the start: an expired set is information, a fresh one fails."""
+    import time
+    fake_real = tmp_path / "real"
+    seen = fake_real / "AppData" / "Roaming" / "inspeximus" / "seen"
+    seen.mkdir(parents=True)
+    (seen / "a.json").write_text("{}", encoding="utf-8")
+    t = time.time() - age_days * 86400
+    os.utime(seen / "a.json", (t, t))
+    env = dict(os.environ, USERPROFILE=str(fake_real), HOME=str(fake_real),
+               APPDATA=str(fake_real / "AppData" / "Roaming"), HOME_GUARD_SELFTEST="seen")
+    r = subprocess.run([sys.executable, "-m", "pytest",
+                        os.path.relpath(__file__, ROOT) + "::test_a_live_session_clears_a_session_set",
+                        "-n", "0", "-q", "-p", "no:cacheprovider"], cwd=ROOT, env=env,
+                       capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
+    assert not (seen / "a.json").exists() and "1 passed" in r.stdout, r.stdout[-600:]
+    assert r.returncode == code, r.stdout[-600:]
+    assert ("removed by live sessions" in r.stdout) == (code == 0), r.stdout[-600:]

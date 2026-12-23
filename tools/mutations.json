@@ -16941,5 +16941,59 @@
   "tests": [
    "tests/test_a_project_label_is_checked_against_its_source.py"
   ]
+ },
+ {
+  "name": "home guard: an expired session set removed by a live hook fails the run",
+  "file": "tests/_home_guard.py",
+  "old": "now) > EXPIRE_S)]",
+  "new": "now) > EXPIRE_S * 9)]",
+  "tests": [
+   "tests/test_the_home_guard_attributes_heads_to_this_run.py"
+  ]
+ },
+ {
+  "name": "home guard: any removed session set passes, whatever its age",
+  "file": "tests/_home_guard.py",
+  "old": "now) > EXPIRE_S)]",
+  "new": "now) >= 0)]",
+  "tests": [
+   "tests/test_the_home_guard_attributes_heads_to_this_run.py"
+  ]
+ },
+ {
+  "name": "home guard: a set of unknown age counts as expired",
+  "file": "tests/_home_guard.py",
+  "old": "(seen_before or {}).get((rel, n), now)",
+  "new": "(seen_before or {}).get((rel, n), 0)",
+  "tests": [
+   "tests/test_the_home_guard_attributes_heads_to_this_run.py"
+  ]
+ },
+ {
+  "name": "home guard: a set cleared by a compaction in a live session fails the run",
+  "file": "tests/_home_guard.py",
+  "old": "and (n in sessions or now",
+  "new": "and (False or now",
+  "tests": [
+   "tests/test_the_home_guard_attributes_heads_to_this_run.py"
+  ]
+ },
+ {
+  "name": "home guard: every removed file of the key home passes",
+  "file": "tests/_home_guard.py",
+  "old": "            removed = [n for n in removed if n not in gone]",
+  "new": "            removed = []",
+  "tests": [
+   "tests/test_the_home_guard_attributes_heads_to_this_run.py"
+  ]
+ },
+ {
+  "name": "home guard: the run-end check does not read the ages of the session sets",
+  "file": "tests/conftest.py",
+  "old": "seen_before=getattr(config, \"_real_seen_before\", None)",
+  "new": "seen_before=None",
+  "tests": [
+   "tests/test_the_suite_never_writes_the_real_home.py"
+  ]
  }
 ]

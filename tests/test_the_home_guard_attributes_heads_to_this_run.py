@@ -215,3 +215,60 @@ def test_a_key_of_a_run_temp_folder_fails_too(tmp_path):
 def test_a_key_whose_tag_matches_nothing_under_the_run_is_still_information(tmp_path):
     fail, info = _new_file(tmp_path, KEYS, "0123456789abcdef.guards.key")
     assert not fail and info, (fail, info)
+
+
+# ── a session set removed while the suite runs (G-1c, 2026-12-23) ───────────────────────────────────────────────
+KH = os.path.join("AppData", "Roaming", "inspeximus")
+
+
+def _removed(tmp_path, rel, age_days, transcript=None, times=True):
+    """Classify a run during which `rel` (under the key home), last written `age_days` ago, disappears."""
+    import time
+    home = _home(tmp_path)
+    p = os.path.join(home, KH, rel)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, "w", encoding="utf-8") as fh:
+        fh.write("{}")
+    t = time.time() - age_days * 86400
+    os.utime(p, (t, t))
+    if transcript:
+        d = os.path.join(home, ".claude", "projects", "p")
+        os.makedirs(d)
+        with open(os.path.join(d, transcript + ".jsonl"), "w", encoding="utf-8") as fh:
+            fh.write("{}")
+    before, seen = _home_guard.snapshot(home), _home_guard.seen_times(home)
+    os.unlink(p)
+    return _home_guard.classify(before, _home_guard.snapshot(home), home, temp_roots=[str(tmp_path / "this-run")],
+                                seen_before=seen if times else None)
+
+
+def test_an_expired_session_set_removed_by_a_live_hook_is_reported_not_failed(tmp_path):
+    fail, info = _removed(tmp_path, os.path.join("seen", "a.json"), 7.01)
+    assert not fail, fail
+    assert any("a.json" in x and "removed by live sessions" in x for x in info), info
+
+
+def test_a_fresh_set_of_a_live_session_is_reported_not_failed(tmp_path):
+    import hashlib
+    sid = "2bd3daea-959e-40be-9a9d-ca9be0412f4b"
+    name = os.path.join("seen", hashlib.sha256(sid.encode("utf-8")).hexdigest()[:32] + ".json")
+    fail, info = _removed(tmp_path / "a", name, 0.1, transcript=sid)
+    assert not fail and info, (fail, info)
+    fail, _ = _removed(tmp_path / "b", name, 0.1, transcript="another-session")
+    assert fail, "a set of a session with no transcript here is not a live session's"
+
+
+def test_control_every_other_removed_file_still_fails(tmp_path):
+    for i, (rel, age, times) in enumerate(((os.path.join("seen", "a.json"), 6.9, True),
+                                           (os.path.join("seen", "a.json"), 30, False),
+                                           (os.path.join("keys", "a.guards.key"), 30, True),
+                                           (os.path.join("heads", "a.json"), 30, True))):
+        fail, info = _removed(tmp_path / str(i), rel, age, times=times)
+        assert fail and any("-1" in x for x in fail), (rel, age, times, fail, info)
+
+
+def test_the_name_of_a_set_is_the_one_the_hook_writes():
+    """The attribution depends on the file name `_seen` builds from a session id."""
+    import hashlib
+    from inspeximus import _seen
+    assert os.path.basename(_seen._path("abc")) == hashlib.sha256(b"abc").hexdigest()[:32] + ".json"

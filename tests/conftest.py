@@ -642,6 +642,7 @@ def pytest_sessionstart(session):
     if not hasattr(config, "workerinput"):
         import _home_guard
         config._real_home_before = _home_guard.snapshot(config._real_home)
+        config._real_seen_before = _home_guard.seen_times(config._real_home)
 
 
 def pytest_sessionfinish(session):
@@ -656,7 +657,8 @@ def pytest_sessionfinish(session):
         try:
             changed, live = _home_guard.classify(before, _home_guard.snapshot(config._real_home), config._real_home,
                                                  temp_roots=[config._run_tmp] if getattr(config, "_run_tmp", None)
-                                                 else None)
+                                                 else None,
+                                                 seen_before=getattr(config, "_real_seen_before", None))
         except Exception as exc:                            # noqa: BLE001
             changed, live = ["the run-end guard itself failed: %r" % (exc,)], []
         tr = config.pluginmanager.get_plugin("terminalreporter")

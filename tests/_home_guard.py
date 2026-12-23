@@ -109,6 +109,31 @@ def snapshot(home: str) -> dict:
     return snap
 
 
+def seen_times(home: str) -> dict:
+    """{(view of the key home, file name): its modification time} for the session sets in `seen/`, read before the run.
+    `classify` needs it for a set that is gone afterwards, when its age can no longer be read."""
+    import glob
+    out = {}
+    for rel in KEY_HOME_VIEWS:
+        for root in (glob.glob(os.path.join(home, rel)) if "*" in rel else [os.path.join(home, rel)]):
+            for p in glob.glob(os.path.join(root, "seen", "*.json")):
+                try:
+                    out[(os.path.relpath(root, home), os.path.relpath(p, root))] = os.path.getmtime(p)
+                except OSError:
+                    pass
+    return out
+
+
+def _live_session_sets(home: str) -> set:
+    """The `seen/` names of the Claude Code sessions that have a transcript in the real home. A compaction in such a
+    session removes its own set, whatever its age."""
+    import glob
+    import hashlib
+    ids = {os.path.basename(p)[:-len(".jsonl")]
+           for p in glob.glob(os.path.join(glob.escape(home), ".claude", "projects", "*", "*.jsonl"))}
+    return {os.path.join("seen", hashlib.sha256(i.encode("utf-8")).hexdigest()[:32] + ".json") for i in ids}
+
+
 def _is_key_home(rel: str) -> bool:
     """`rel` is one of the views of the key home, the real folder or a Store Python's package copy."""
     return os.path.normcase(rel).endswith(os.path.normcase(os.path.join("Roaming", "inspeximus")))
@@ -192,30 +217,49 @@ def run_tags(roots) -> set:
     return tags
 
 
-def classify(before: dict, after: dict, home: str, temp_roots=None) -> tuple:
+def classify(before: dict, after: dict, home: str, temp_roots=None, seen_before=None) -> tuple:
     """(failing lines, information lines). ATTRIBUTION BY STORE PATH (3.17.0, EM's decision of 2026-10-09).
 
     A new file in the real key home is this run's, and fails the run, only when it names a store under `temp_roots`:
     a new head, or a record that names its store, by the path it records; a key, a salt or a stamp-auto or hookd record
     by the head with the same tag. Every other new file gets one information line with its name and time and does not
     fail: a live hook, a live session's lazy heal or a daemon writes such files while a suite runs (measured
-    2026-10-08: a key appeared two minutes into a run that had written none). A file that is REMOVED still fails. The
-    conftest passes this run's own temporary root (3.16.3), which TEMP, TMP and TMPDIR point at for every test and child.
+    2026-10-08: a key appeared two minutes into a run that had written none). A file that is REMOVED still fails, with one
+    exception. The conftest passes this run's own temporary root (3.16.3), which TEMP, TMP and TMPDIR point at for every test and child.
 
     Not seen, by design (G-2): a file the run overwrote with the same name, and a file the run created and deleted again
-    inside the run. Both leave the set of names as it was. Not handled yet (G-1c, for 3.18): a file REMOVED by a live daemon
-    at its idle exit still fails the run; the daemon is not in 3.17.0."""
+    inside the run. Both leave the set of names as it was.
+
+    THE EXCEPTION (G-1c, measured 2026-12-23): a set in `seen/` is removed by the hooks of live sessions, and 8 of them
+    failed a run in which every test passed. A removed set is information when `seen_before` shows it was older than
+    `_seen.EXPIRE_S`, which every first prompt of a session clears, or when its name is the hash of a session with a
+    transcript in this home, which a compaction clears. Any other removed file fails, a set of unknown age included. What
+    this cannot tell: a test that cleared an expired set in the real home. Not handled: a file removed by a live daemon at
+    its idle exit."""
     import tempfile
     raw_roots = list(temp_roots or [tempfile.gettempdir()])
     roots = [os.path.normcase(os.path.realpath(r)) for r in raw_roots]
     fail, info = [], []
-    tags = None
+    tags = sessions = None
     views = [r for r in set(before) | set(after) if _is_key_home(r)]
     for rel in sorted(views):
         b, a = before.get(rel), after.get(rel)
         if b == a:
             continue
         added, removed = sorted(set(a or []) - set(b or [])), sorted(set(b or []) - set(a or []))
+        gone = []
+        if any(n.startswith("seen" + os.sep) for n in removed):
+            import time
+            from inspeximus._seen import EXPIRE_S
+            if sessions is None:
+                sessions = _live_session_sets(home)
+            now = time.time()
+            gone = [n for n in removed if n.startswith("seen" + os.sep)
+                    and (n in sessions or now - (seen_before or {}).get((rel, n), now) > EXPIRE_S)]
+            removed = [n for n in removed if n not in gone]
+        if gone:
+            info.append(f"{rel}: {len(gone)} session set(s) removed by live sessions (expired, or cleared by a compaction): "
+                        f"first {gone[:3]}")
         by_tag = {}
         for n in (a or []):
             if _is_head(rel, n):

@@ -510,6 +510,8 @@ _WINDOWS_BUDGETS = {
     "recall_iterative_surface_multihop.py": 500,                         # 156 s, steady output
     "identity_gate_supersession_probe.py": 1100,                         # 347 s, prints at the end
     "what_a_turn_pays_for_recall_before_and_after_the_queue.py": 1800,   # 576 s, 529 s of it the build
+    "reinforce_accuracy_ablation.py": 1800,      # 684, 683 and 697 s with every core busy (2026-12-23), same on old code
+    "lifetime_budget_bound.py": 600,             # 3,700 steps of 24 to 30 ms on a busy PC1 (2026-12-23), same on 3.27.0
 }
 
 
