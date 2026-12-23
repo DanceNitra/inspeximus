@@ -9,6 +9,12 @@ HOW IT DECIDES. Each scanner is called once on each shape at 64,000 characters, 
 s. The linear scanners take milliseconds there; the two defects above took 5 to 85 s. An absolute budget is used
 rather than a ratio between sizes, because ratios of millisecond timings are noise on a shared CI runner.
 
+THE BUDGET IS THE SCANNER'S OWN CPU TIME (2026-12-23). It was wall clock, so it also counted the time the call waited
+for other threads and processes. Two CI runs reported `Inspeximus.admit` at 1.57 s and 3.27 s, and one busy PC1 run
+`detect_pii` at 2.53 s; alone they take about 0.01 s and 0.1 s. A scan does its work on the processor, so a super-linear
+one is over the budget either way. A failure names both times. The garbage collector is off during a call, because a
+collection costs what the rest of the test process holds, not what the scan does.
+
 THE CONTROL. The e-mail pattern F14 replaced runs through the same harness and must be flagged, so a harness that
 cannot see a quadratic scan fails here instead of passing everything.
 
@@ -19,6 +25,7 @@ by introspection as AUDIT-A's sweep does, also runs on every shape at 16,000 cha
 control requires the discovery to find at least 60 functions, including the known scanners, so a discovery that finds
 nothing cannot pass.
 """
+import gc
 import importlib
 import inspect
 import os
@@ -79,12 +86,30 @@ SCANNERS = {
 }
 
 
+def _clocked(fn, text, swallow=False):
+    """(CPU seconds of this thread, wall seconds) of `fn(text)`, with the garbage collector off. With `swallow`,
+    an exception is a result, not a failure."""
+    was = gc.isenabled()
+    gc.disable()
+    try:
+        wall, cpu = time.perf_counter(), time.thread_time()
+        try:
+            fn(text)
+        finally:
+            took = time.thread_time() - cpu, time.perf_counter() - wall
+    except Exception:                                      # noqa: BLE001
+        if not swallow:
+            raise
+    finally:
+        if was:
+            gc.enable()
+    return took
+
+
 def _slowest(fn, shapes):
     worst = (0.0, None)
     for name, text in shapes.items():
-        t0 = time.perf_counter()
-        fn(text)
-        dt = time.perf_counter() - t0
+        dt = _clocked(fn, text)[0]
         if dt > worst[0]:
             worst = (dt, name)
         if dt > BUDGET:
@@ -145,20 +170,12 @@ def _discover(store):
 
 
 def _timed(fn, text, limit):
-    """Seconds `fn(text)` took, or `limit` when it was still running then. An exception is a result, not a slowness."""
+    """(CPU seconds, wall seconds) of `fn(text)`, or `limit` twice when it was still running after `limit` wall seconds."""
     out = {}
-
-    def run():
-        t0 = time.perf_counter()
-        try:
-            fn(text)
-        except Exception:                                  # noqa: BLE001
-            pass
-        out["t"] = time.perf_counter() - t0
-    th = threading.Thread(target=run, daemon=True)
+    th = threading.Thread(target=lambda: out.update(t=_clocked(fn, text, swallow=True)), daemon=True)
     th.start()
     th.join(limit)
-    return out.get("t", limit)
+    return out.get("t", (limit, limit))
 
 
 def test_every_discovered_single_text_function_stays_inside_the_budget(tmp_path):
@@ -171,9 +188,9 @@ def test_every_discovered_single_text_function_stays_inside_the_budget(tmp_path)
     slow = []
     for name in sorted(found):
         for shape, text in shapes.items():
-            dt = _timed(found[name], text, 4 * BUDGET)
+            dt, wall = _timed(found[name], text, 20 * BUDGET)
             if dt > BUDGET:
-                slow.append("%s %.2f s on %r" % (name, dt, shape))
+                slow.append("%s %.2f s of CPU (%.2f s of wall clock) on %r" % (name, dt, wall, shape))
                 break
     assert not slow, "over %.1f s at %d characters:\n  " % (BUDGET, DISCOVERED_N) + "\n  ".join(slow)
 
@@ -182,3 +199,18 @@ def test_control_the_harness_flags_the_email_pattern_f14_replaced():
     old = re.compile(r"\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b")
     dt, shape = _slowest(lambda t: list(old.finditer(t)), {"a-": SHAPES["a-"]})
     assert dt > BUDGET, "CONTROL: the harness did not see the quadratic pattern (%.2f s)" % dt
+
+
+def test_the_budget_counts_the_scan_and_not_the_wait():
+    """A call that waits is not slow, and a call that computes is, in both harnesses."""
+    def waits(_t):
+        time.sleep(BUDGET + 0.3)
+
+    def computes(_t):
+        end = time.thread_time() + BUDGET + 0.3
+        while time.thread_time() < end:
+            pass
+    assert _slowest(waits, {"x": "x"})[0] <= BUDGET and _slowest(computes, {"x": "x"})[0] > BUDGET
+    cpu, wall = _timed(waits, "x", 20 * BUDGET)
+    assert cpu <= BUDGET < wall, (cpu, wall)
+    assert _timed(computes, "x", 20 * BUDGET)[0] > BUDGET
