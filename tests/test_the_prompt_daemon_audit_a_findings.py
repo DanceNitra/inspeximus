@@ -250,10 +250,12 @@ def test_a_token_without_a_live_record_is_never_used(project, monkeypatch):
         {"pid": 2 ** 22 + 17, "proc_start": 1, "token_sha": hashlib.sha256(token).hexdigest()[:32]}))
     connected, every = _spy_connect(monkeypatch, hookd.address(kh, t))
     # CONTROL: another daemon's wake-up connection, from another thread, is not counted as this ask's.
-    other = threading.Thread(target=hookd._connect, args=(hookd.address(kh, "another-daemon"), time.monotonic() + 0.1))
+    # A daemon of an earlier test can wake itself in the same moment (CI run 51468950899), so `every` is not counted.
+    elsewhere = hookd.address(kh, "another-daemon")
+    other = threading.Thread(target=hookd._connect, args=(elsewhere, time.monotonic() + 0.1))
     other.start()
     other.join()
-    assert len(every) == 1 and not connected, "CONTROL: the spy separates this endpoint from another"
+    assert elsewhere in [a[0] for a in every] and not connected, "CONTROL: the spy separates this endpoint from another"
     try:
         assert hookd.ask(_ev(proj), sp, timeout=1.0) is None and hookd.LAST["outcome"] == "absent"
         assert not connected, "the client connected on a token no live daemon owns"
@@ -559,9 +561,8 @@ def test_a_slow_daemon_is_skipped_after_repeated_timeouts(project, daemon, monke
     monkeypatch.setattr(hookd.Daemon, "answer", lambda self, req: (time.sleep(0.4), {"ok": True, "out": "x"})[1])
     for _ in range(hookd.BACKOFF_AFTER):
         assert hookd.ask(_ev(proj), sp, timeout=0.15) is None and hookd.LAST["outcome"] == "timeout"
-    asked, connect = [], hookd._connect
-    with monkeypatch.context() as m:                            # no connection at all, which no clock has to judge
-        m.setattr(hookd, "_connect", lambda *a: (asked.append(a), connect(*a))[1])
+    with monkeypatch.context() as m:                            # no connection to this daemon: no clock has to judge
+        asked, _ = _spy_connect(m, hookd.address(daemon.kh, daemon.tag))
         assert hookd.ask(_ev(proj), sp, timeout=0.15) is None and hookd.LAST["outcome"] == "backoff"
     assert not asked, "a hook in its back-off still connected to the daemon"
     _wait_idle(daemon)                                          # the daemon finishes the abandoned answers
