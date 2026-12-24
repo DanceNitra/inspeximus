@@ -136,7 +136,7 @@ def _req(d, proj, **over):
 def test_a_served_answer_is_byte_identical_to_todays_path(project, daemon):
     proj, sp = project
     today = _today(proj)
-    got = hookd.ask(_ev(proj), sp, timeout=2.0)
+    got = hookd.ask(_ev(proj), sp, timeout=10.0)
     assert hookd.LAST["outcome"] == "served", hookd.LAST
     assert got == today and "deploy window" in got
 
@@ -150,7 +150,7 @@ def test_a_daemon_without_the_token_is_not_believed(project, daemon, monkeypatch
     real = hookd._read_record
     monkeypatch.setattr(hookd, "_read_record", lambda kh, t: dict(
         real(kh, t), token_sha=hashlib.sha256(fake).hexdigest()[:32]))   # past the record check, onto the proof
-    assert hookd.ask(_ev(proj), sp, timeout=2.0) is None and hookd.LAST["outcome"] == "bad-reply"
+    assert hookd.ask(_ev(proj), sp, timeout=10.0) is None and hookd.LAST["outcome"] == "bad-reply"
 
 
 def test_a_caller_without_the_token_gets_no_answer(project, daemon):
@@ -177,7 +177,7 @@ def test_a_reply_altered_in_transit_is_not_used(project, daemon, monkeypatch):
             obj = dict(obj, rep=obj["rep"].replace("Tuesday", "Friday"))
         real_send(conn, obj)
     monkeypatch.setattr(hookd, "_send", tamper)
-    assert hookd.ask(_ev(proj), sp, timeout=2.0) is None and hookd.LAST["outcome"] == "bad-reply"
+    assert hookd.ask(_ev(proj), sp, timeout=10.0) is None and hookd.LAST["outcome"] == "bad-reply"
 
 
 # ── which store, which code, which environment ─────────────────────────────────────────────────────────────────
@@ -223,11 +223,11 @@ def test_one_daemon_per_store_and_key_home(tmp_path):
 # ── freshness ──────────────────────────────────────────────────────────────────────────────────────────────────
 def test_a_write_made_before_the_prompt_is_in_the_answer(project, daemon):
     proj, sp = project
-    assert "Thursday" not in hookd.ask(_ev(proj), sp, timeout=2.0)
+    assert "Thursday" not in hookd.ask(_ev(proj), sp, timeout=10.0)
     p = Inspeximus(sp)
     p.remember("we decided the deploy window moved to Thursday", key="decision::deploy0", tags=["decision"])
     p.flush()
-    got = hookd.ask(_ev(proj), sp, timeout=2.0)
+    got = hookd.ask(_ev(proj), sp, timeout=10.0)
     assert hookd.LAST["outcome"] == "served" and "Thursday" in got
 
 
@@ -236,20 +236,20 @@ def test_an_erasure_reaches_the_daemon_before_its_next_answer(project, daemon):
     p = Inspeximus(sp)
     rid = p.remember("we decided the deploy window moved to Thursday", key="decision::deploy0", tags=["decision"])
     p.flush()
-    assert "Thursday" in hookd.ask(_ev(proj), sp, timeout=2.0), "CONTROL: the record is served before the erasure"
+    assert "Thursday" in hookd.ask(_ev(proj), sp, timeout=10.0), "CONTROL: the record is served before the erasure"
     q = Inspeximus(sp)
     q.forget(rid)
     q.flush()
-    got = hookd.ask(_ev(proj), sp, timeout=2.0)
+    got = hookd.ask(_ev(proj), sp, timeout=10.0)
     assert hookd.LAST["outcome"] == "served" and "Thursday" not in got, "an erased record was served"
 
 
 def test_an_unchanged_store_is_not_reopened(project, daemon):
     proj, sp = project
-    hookd.ask(_ev(proj), sp, timeout=2.0)
+    hookd.ask(_ev(proj), sp, timeout=10.0)
     n = daemon.reopens
     for _ in range(3):
-        hookd.ask(_ev(proj), sp, timeout=2.0)
+        hookd.ask(_ev(proj), sp, timeout=10.0)
     assert daemon.reopens == n, "the held handle is reopened on every request: there is nothing held"
 
 
@@ -263,10 +263,10 @@ def test_no_daemon_means_none_quickly(project):
 
 def test_a_slow_daemon_is_given_up_on_within_the_bound(project, daemon, monkeypatch):
     proj, sp = project
-    monkeypatch.setattr(hookd.Daemon, "answer", lambda self, req: (time.sleep(1.5), {"ok": True, "out": "late"})[1])
+    monkeypatch.setattr(hookd.Daemon, "answer", lambda self, req: (time.sleep(3.0), {"ok": True, "out": "late"})[1])
     t = time.monotonic()
     assert hookd.ask(_ev(proj), sp) is None and hookd.LAST["outcome"] == "timeout"
-    assert time.monotonic() - t < hookd.REPLY_TIMEOUT_S + 0.3
+    assert time.monotonic() - t < hookd.REPLY_TIMEOUT_S + 1.5       # half of what the daemon takes
 
 
 def _hook(proj, env_extra, keyhome):
@@ -379,7 +379,7 @@ def test_a_squatted_endpoint_never_receives_the_prompt(project):
     th = threading.Thread(target=squat, daemon=True)
     th.start()
     try:
-        assert hookd.ask(_ev(proj), sp, timeout=2.0) is None and hookd.LAST["outcome"] == "bad-reply"
+        assert hookd.ask(_ev(proj), sp, timeout=10.0) is None and hookd.LAST["outcome"] == "bad-reply"
         th.join(3)
         assert not any(PROMPT in r for r in received), "the prompt reached an endpoint that never proved the token"
     finally:

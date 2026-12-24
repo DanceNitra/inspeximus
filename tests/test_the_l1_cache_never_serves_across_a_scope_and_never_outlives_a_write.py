@@ -39,12 +39,16 @@ def test_a_hit_costs_under_five_microseconds():
     for i in range(200):
         ix.remember(f"fact {i}", key=f"k{i}")
     ix.current("k100")
-    n = 20000
-    t0 = time.perf_counter()
-    for _ in range(n):
-        ix.current("k100")
-    per = (time.perf_counter() - t0) / n
-    assert ix.l1_stats()["hits"] >= n
+    # THE BEST OF 40 ROUNDS (2026-12-23). One round of 20,000 hits read 8.28 us on a loaded CI runner, and 1.1 to 1.9 us
+    # on PC1. Other work can only add time, so the best round is the one that says what a hit costs.
+    rounds, n = 40, 500
+    per = float("inf")
+    for _ in range(rounds):
+        t0 = time.perf_counter()
+        for _ in range(n):
+            ix.current("k100")
+        per = min(per, (time.perf_counter() - t0) / n)
+    assert ix.l1_stats()["hits"] >= rounds * n
     assert per < 5e-6, f"{per * 1e6:.2f} us per hit"
 
 

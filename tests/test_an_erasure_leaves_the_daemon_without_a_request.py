@@ -84,7 +84,7 @@ def _wait_until(pred, limit=WAIT_S):
 
 
 def _served_once(proj, sp, rid, d):
-    assert "Thursday" in hookd.ask(_ev(proj), sp, timeout=2.0), "CONTROL: the record is served"
+    assert "Thursday" in hookd.ask(_ev(proj), sp, timeout=10.0), "CONTROL: the record is served"
     assert hookd.LAST["outcome"] == "served"
     assert rid in _held_ids(d), "CONTROL: the daemon holds the record before the erasure"
 
@@ -110,27 +110,27 @@ def test_an_erasure_leaves_the_daemon_without_a_request(project, daemon, how):
     assert daemon.last_request == n_asks, "CONTROL: no request reached the daemon while it waited"
     assert rid not in _held_ids(daemon), "the erased record is still in the daemon's memory %.1f s later" % took
     assert all(not m._items for m in before), "the dropped handle still holds its records until the collector runs"
-    got = hookd.ask(_ev(proj), sp, timeout=2.0)
+    got = hookd.ask(_ev(proj), sp, timeout=10.0)
     assert hookd.LAST["outcome"] == "served" and "Thursday" not in got, "the next answer served the erased record"
 
 
 def test_an_unchanged_store_keeps_its_handle(project, daemon):
     """The watchdog drops a handle only when its store moved: an idle daemon keeps its warm handle."""
     proj, sp = project
-    hookd.ask(_ev(proj), sp, timeout=2.0)
+    hookd.ask(_ev(proj), sp, timeout=10.0)
     held = {k: v[1] for k, v in daemon.held.items()}
     assert held, "CONTROL: the daemon holds a handle"
     time.sleep(4 * getattr(hookd, "HELD_CHECK_S", 0.25) + 0.2)
     assert {k: v[1] for k, v in daemon.held.items()} == held, "the watchdog dropped the handle of an unchanged store"
     n = daemon.reopens
-    hookd.ask(_ev(proj), sp, timeout=2.0)
+    hookd.ask(_ev(proj), sp, timeout=10.0)
     assert daemon.reopens == n, "an unchanged store was reopened"
 
 
 def test_a_write_costs_one_reopen_at_the_next_request_as_before(project, daemon):
     """A dropped handle is reopened by the next request, once, as a request after a write reopened it on 3.18.0."""
     proj, sp = project
-    hookd.ask(_ev(proj), sp, timeout=2.0)
+    hookd.ask(_ev(proj), sp, timeout=10.0)
     n = daemon.reopens
     p = Inspeximus(sp)
     for i in range(3):
@@ -138,7 +138,7 @@ def test_a_write_costs_one_reopen_at_the_next_request_as_before(project, daemon)
         p.flush()
     _wait_until(lambda: not daemon.held)
     assert daemon.reopens == n, "the watchdog reopened the store itself: work no prompt asked for"
-    hookd.ask(_ev(proj), sp, timeout=2.0)
+    hookd.ask(_ev(proj), sp, timeout=10.0)
     assert hookd.LAST["outcome"] == "served"
     assert daemon.reopens == n + 1, "a request after the writes reopened the store %d times" % (daemon.reopens - n)
 
@@ -147,7 +147,7 @@ def test_a_failing_check_does_not_stop_the_daemon(project, daemon, monkeypatch):
     """The check raises while the store really moved, so the watchdog calls it. AUDIT-A F-2: with no peer write the
     cheap mark never moved, the patched check was never called, and a watchdog that one error ends passed."""
     proj, sp = project
-    hookd.ask(_ev(proj), sp, timeout=2.0)
+    hookd.ask(_ev(proj), sp, timeout=10.0)
     assert hookd.LAST["outcome"] == "served", "CONTROL: the daemon holds the store"
     calls = []
 
@@ -180,7 +180,7 @@ def test_a_handle_current_again_under_the_lock_is_kept(project, daemon, monkeypa
     compares again under the lock and keeps a handle that is current. Forced here: the scan sees a moved signature, the
     comparison under the lock sees the real one."""
     proj, sp = project
-    hookd.ask(_ev(proj), sp, timeout=2.0)
+    hookd.ask(_ev(proj), sp, timeout=10.0)
     daemon.stop = True                                  # the watchdog's own ticks would race this direct call
     time.sleep(2 * getattr(hookd, "HELD_CHECK_S", 0.25))
     held = {k: v[1] for k, v in daemon.held.items()}

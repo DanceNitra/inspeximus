@@ -130,7 +130,7 @@ def test_a_reply_mac_that_does_not_cover_the_request_is_refused(project, daemon,
         real_send(conn, obj)
     monkeypatch.setattr(hookd, "_recv", spy)
     monkeypatch.setattr(hookd, "_send", unbound)
-    assert hookd.ask(_ev(proj), sp, timeout=2.0) is None and hookd.LAST["outcome"] == "bad-reply"
+    assert hookd.ask(_ev(proj), sp, timeout=10.0) is None and hookd.LAST["outcome"] == "bad-reply"
 
 
 def test_oversized_and_deeply_nested_input_does_not_stop_the_daemon(project, daemon):
@@ -145,7 +145,7 @@ def test_oversized_and_deeply_nested_input_does_not_stop_the_daemon(project, dae
                 pass
         finally:
             conn.close()
-    assert hookd.ask(_ev(proj), sp, timeout=2.0) is not None and hookd.LAST["outcome"] == "served"
+    assert hookd.ask(_ev(proj), sp, timeout=10.0) is not None and hookd.LAST["outcome"] == "served"
 
 
 def test_a_message_over_the_size_bound_is_refused_before_it_is_parsed():
@@ -179,9 +179,9 @@ def test_a_silent_connection_holds_the_daemon_for_at_most_the_read_timeout(proje
     try:
         time.sleep(0.05)
         t = time.monotonic()
-        got = hookd.ask(_ev(proj), sp, timeout=1.2)
+        got = hookd.ask(_ev(proj), sp, timeout=1.8)             # under the 2 s of the defect, with room for a loaded machine
         assert got is not None and hookd.LAST["outcome"] == "served", hookd.LAST
-        assert time.monotonic() - t < hookd.SERVER_READ_TIMEOUT_S + 0.6
+        assert time.monotonic() - t < 1.8
     finally:
         silent.close()
 
@@ -369,8 +369,8 @@ def test_the_decision_store_is_held_and_served_as_today(project, tmp_path, monke
         opened = []
         real_open = _surface.open_store
         monkeypatch.setattr(_surface, "open_store", lambda p, **kw: (opened.append((p, kw)), real_open(p, **kw))[1])
-        assert hookd.ask(_ev(proj), sp, timeout=2.0) == today
-        assert hookd.ask(_ev(proj), sp, timeout=2.0) == today
+        assert hookd.ask(_ev(proj), sp, timeout=10.0) == today
+        assert hookd.ask(_ev(proj), sp, timeout=10.0) == today
         assert not [o for o in opened if o[1] == {"resolve": False}], "the decision store was opened again for an answer"
     finally:
         _stop(d, th)
@@ -394,7 +394,7 @@ def test_the_daemon_returns_what_todays_path_writes_to_stderr(project, tmp_path,
     assert "over the" in err.getvalue(), "CONTROL: today's path writes the notice"
     d, th = _start(sp, proj)
     try:
-        hookd.ask(_ev(proj), sp, timeout=2.0)
+        hookd.ask(_ev(proj), sp, timeout=10.0)
         assert hookd.LAST["outcome"] == "served" and hookd.LAST["err"] == err.getvalue()
         # and the hook prints it where today's hook does
         env = {k: v for k, v in os.environ.items() if not k.startswith("INSPEXIMUS_HOOK_DAEMON")}
@@ -559,14 +559,16 @@ def test_a_slow_daemon_is_skipped_after_repeated_timeouts(project, daemon, monke
     monkeypatch.setattr(hookd.Daemon, "answer", lambda self, req: (time.sleep(0.4), {"ok": True, "out": "x"})[1])
     for _ in range(hookd.BACKOFF_AFTER):
         assert hookd.ask(_ev(proj), sp, timeout=0.15) is None and hookd.LAST["outcome"] == "timeout"
-    t = time.monotonic()
-    assert hookd.ask(_ev(proj), sp, timeout=0.15) is None and hookd.LAST["outcome"] == "backoff"
-    assert time.monotonic() - t < 0.05
+    asked, connect = [], hookd._connect
+    with monkeypatch.context() as m:                            # no connection at all, which no clock has to judge
+        m.setattr(hookd, "_connect", lambda *a: (asked.append(a), connect(*a))[1])
+        assert hookd.ask(_ev(proj), sp, timeout=0.15) is None and hookd.LAST["outcome"] == "backoff"
+    assert not asked, "a hook in its back-off still connected to the daemon"
     _wait_idle(daemon)                                          # the daemon finishes the abandoned answers
     # The back-off ran out: the count stays on disk, its window is over. Only a served answer may clear it.
     _write(hookd._fails_path(daemon.kh, daemon.tag), json.dumps({"n": hookd.BACKOFF_AFTER, "until": time.time() - 1}))
     monkeypatch.setattr(hookd.Daemon, "answer", lambda self, req: {"ok": True, "out": "fast"})
-    assert hookd.ask(_ev(proj), sp, timeout=1.0) == "fast"
+    assert hookd.ask(_ev(proj), sp, timeout=10.0) == "fast"
     assert not os.path.exists(hookd._fails_path(daemon.kh, daemon.tag)), "a served answer did not clear the count"
 
 

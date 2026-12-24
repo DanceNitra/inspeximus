@@ -142,12 +142,13 @@ def test_short_lines_cost_time_in_proportion_to_the_output():
     """AUDIT-A F-10: 100,000 one-character lines took the round 9 chunker about 0.8 s; it is linear now."""
     import time
     text = "a\n" * 100_000
-    t = time.perf_counter()
-    cs._line_chunks(text, cs.CHUNK_BYTES)
-    new = time.perf_counter() - t
-    t = time.perf_counter()
-    _line_chunks_r9(text, cs.CHUNK_BYTES)
-    old = time.perf_counter() - t
+    best = {}
+    for _ in range(3):                              # the best of three each: other work on the machine can only add time
+        for name, chunk in (("new", cs._line_chunks), ("old", _line_chunks_r9)):
+            t = time.perf_counter()
+            chunk(text, cs.CHUNK_BYTES)
+            best[name] = min(best.get(name, 1e9), time.perf_counter() - t)
+    new, old = best["new"], best["old"]
     assert new * 4 < old, (new, old)
 
 

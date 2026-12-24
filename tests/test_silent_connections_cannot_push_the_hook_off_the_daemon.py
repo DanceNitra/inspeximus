@@ -98,7 +98,7 @@ def test_sixteen_silent_connections_do_not_refuse_the_hook(project, daemon):
     """The hook's own bound, REPLY_TIMEOUT_S, three asks in a row: on 3.18.0 each one was refused at accept, and the
     third put the hook into its back-off."""
     proj, sp = project
-    hookd.ask(_ev(proj), sp, timeout=2.0)                       # warm
+    hookd.ask(_ev(proj), sp, timeout=10.0)                       # warm
     silent = _silent(daemon, hookd.MAX_CONNECTIONS)
     try:
         got = []
@@ -114,7 +114,7 @@ def test_sixteen_silent_connections_do_not_refuse_the_hook(project, daemon):
 def test_a_renewed_flood_of_silent_connections_does_not_refuse_the_hook(project, daemon):
     """A client that reopens its silent connections as fast as they are dropped keeps MAX_CONNECTIONS of them pending."""
     proj, sp = project
-    hookd.ask(_ev(proj), sp, timeout=2.0)
+    hookd.ask(_ev(proj), sp, timeout=10.0)
     stop, held, arrived = threading.Event(), [], threading.Event()
 
     def flood():
@@ -194,7 +194,7 @@ def test_a_slow_client_is_served_while_slots_are_free(project, daemon, monkeypat
     """A hello that comes 0.3 s after the connect, with free slots, is served: a loaded machine must not send a hook to
     its normal path. A first version gave the hello 0.1 s and closed it."""
     proj, sp = project
-    hookd.ask(_ev(proj), sp, timeout=2.0)
+    hookd.ask(_ev(proj), sp, timeout=10.0)
     real = hookd._send
     first = {"done": False}
 
@@ -204,7 +204,7 @@ def test_a_slow_client_is_served_while_slots_are_free(project, daemon, monkeypat
             time.sleep(0.3)
         return real(conn, obj)
     monkeypatch.setattr(hookd, "_send", slow)
-    got = hookd.ask(_ev(proj), sp, timeout=2.0)
+    got = hookd.ask(_ev(proj), sp, timeout=10.0)
     assert first["done"], "CONTROL: the hello was delayed"
     assert got is not None and hookd.LAST["outcome"] == "served", "a slow hello was closed: %r" % hookd.LAST
 
@@ -213,7 +213,7 @@ def test_eviction_alone_frees_a_slot(project, daemon, monkeypatch):
     """With a long read timeout only the eviction can free a slot: the hook is served beside MAX_CONNECTIONS fresh
     silent connections because the oldest of them is told to go, and goes at its next poll."""
     proj, sp = project
-    hookd.ask(_ev(proj), sp, timeout=2.0)
+    hookd.ask(_ev(proj), sp, timeout=10.0)
     monkeypatch.setattr(hookd, "SERVER_READ_TIMEOUT_S", 2.0)
     silent = _silent(daemon, hookd.MAX_CONNECTIONS)
     try:

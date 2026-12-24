@@ -43,7 +43,7 @@ def test_a_relative_decision_store_is_never_asked_for(project, daemon, monkeypat
     e.flush()
     monkeypatch.setenv("INSPEXIMUS_DECISION_STORE", os.path.join("..", "outside", "dec.json"))
     assert "QUOKKARULE" in _today(proj), "CONTROL: today's path reads the relative decision store"
-    assert hookd.ask(_ev(proj), sp, timeout=2.0) is None and hookd.LAST["outcome"] == "relative"
+    assert hookd.ask(_ev(proj), sp, timeout=10.0) is None and hookd.LAST["outcome"] == "relative"
 
 
 def test_the_daemon_refuses_a_relative_path_of_its_own(project, daemon, monkeypatch):
@@ -144,7 +144,7 @@ def test_every_answer_prints_the_notices_a_fresh_process_prints(project):
     d, th = _start(sp, proj)
     try:
         for i in range(2):
-            hookd.ask(_ev(proj), sp, timeout=2.0)
+            hookd.ask(_ev(proj), sp, timeout=10.0)
             assert hookd.LAST["outcome"] == "served", hookd.LAST
             assert "could not be read" in hookd.LAST["err"], "answer %d lost the notice" % (i + 1)
     finally:
@@ -205,7 +205,7 @@ def test_an_attempt_record_is_not_a_daemon(project, tmp_path, monkeypatch):
 # ── E-4: a silent connection ───────────────────────────────────────────────────────────────────────────────────
 def test_a_silent_connection_does_not_delay_the_next_ask(project, daemon):
     proj, sp = project
-    hookd.ask(_ev(proj), sp, timeout=2.0)                       # warm
+    hookd.ask(_ev(proj), sp, timeout=10.0)                       # warm
     silent = [hookd._connect(daemon.addr, time.monotonic() + 1) for _ in range(3)]
     try:
         time.sleep(0.05)
@@ -337,12 +337,13 @@ def test_a_silent_connection_gives_its_slot_back_within_the_read_timeout(project
     try:
         time.sleep(0.1)
         assert daemon.conns._value == hookd.MAX_CONNECTIONS - 1, "CONTROL: the silent connection holds a slot"
-        # An absolute bound, not one read from the constant: the documented 0.5 s plus 0.6 s of scheduling slack. A
-        # bound computed from SERVER_READ_TIMEOUT_S grows with it, so a longer timeout would pass unseen.
+        # The documented 0.5 s is asserted, so a longer timeout cannot pass unseen. The wait has room for a loaded
+        # machine: 0.6 s of slack was too little for one on 2026-12-23.
+        assert hookd.SERVER_READ_TIMEOUT_S == 0.5
         t0 = time.monotonic()
-        while daemon.conns._value != hookd.MAX_CONNECTIONS and time.monotonic() - t0 < 1.1:
+        while daemon.conns._value != hookd.MAX_CONNECTIONS and time.monotonic() - t0 < 5.0:
             time.sleep(0.02)
-        assert daemon.conns._value == hookd.MAX_CONNECTIONS,             "a silent connection kept its slot for over 1.1 s (the read timeout is documented as 0.5 s)"
+        assert daemon.conns._value == hookd.MAX_CONNECTIONS,             "a silent connection kept its slot for over 5 s (the read timeout is documented as 0.5 s)"
     finally:
         silent.close()
 

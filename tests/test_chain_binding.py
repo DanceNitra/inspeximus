@@ -313,9 +313,12 @@ def test_a_run_of_spaces_does_not_blow_up_the_write_path():
     The bound is deliberately loose (the defect exceeded it by ~12x at this size) so machine noise cannot
     flip it, while a return of the quadratic term still fails loudly."""
     import time
-    t0 = time.perf_counter()
-    derive_key(" " * 4000)
-    assert (time.perf_counter() - t0) < 0.1
+    took = []
+    for i in range(5):                              # the best of five: other work on the machine can only add time
+        t0 = time.perf_counter()
+        derive_key(" " * (4000 + i))
+        took.append(time.perf_counter() - t0)
+    assert min(took) < 0.1, took
 
 
 # ── contract ────────────────────────────────────────────────────────────────────────────────────────
