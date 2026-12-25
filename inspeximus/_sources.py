@@ -22,7 +22,7 @@ UNRESOLVED_HERE, NOT_CHECKED = "UNRESOLVED_HERE", "NOT_CHECKED"
 RECALL_MAX_BYTES = 16 * 1024 * 1024
 
 #: A locator that starts with a scheme (https:, doi:) names no local file. One letter is a Windows drive.
-_SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]+:")
+_SCHEME = re.compile(r"\A[A-Za-z][A-Za-z0-9+.-]+:")
 
 _DIGESTS: dict = {}          # (path, size, mtime_ns) -> digests, for the recall path only
 _DIGESTS_MAX = 512
