@@ -173,7 +173,7 @@ the store keeps its digest. `recall` compares the file again and adds `source_st
 |---|---|
 | `DRIFTED` | The file changed. Read it again before you act on the memory. |
 | `ORPHANED` | The file is gone. |
-| `UNRESOLVED_HERE` | The file exists only in another git worktree of this repository. |
+| `UNRESOLVED_HERE` | The file was not found from the directory you work in. It may exist in another worktree or directory. |
 | `NOT_CHECKED` | The file is over 16 MB, is on a network share, or cannot be read. |
 
 The file is read in the worktree you work in. Two worktrees can be at the same commit and hold different files. The

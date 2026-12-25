@@ -1107,7 +1107,7 @@ def recall(query: str, k: int = 6, full: bool = False, snippet_chars: int = 0,
     in that project's folder. The label may be wrong, so check it before you act. `check_sources(projects=True)` lists them all.
 
     `source_status` on a hit means that its source file no longer matches what the memory was written from: DRIFTED
-    (changed), ORPHANED (gone), UNRESOLVED_HERE (only in another git worktree) or NOT_CHECKED. Read the source again
+    (changed), ORPHANED (gone), UNRESOLVED_HERE (not found from here) or NOT_CHECKED. Read the source again
     before you act on such a hit. Set `worktree` to the directory you work in when it is not this server's directory.
     No `source_status` is not proof that a source matches: most memories have nothing to compare.
 

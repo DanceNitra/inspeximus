@@ -6,12 +6,12 @@ matching the code rather than quietly becoming fiction.
 
 ## Why one big file, and why the size is not the problem
 
-`inspeximus/core.py` is **1,527,184 bytes** across **22,420 lines**. Of that:
+`inspeximus/core.py` is **1,527,206 bytes** across **22,420 lines**. Of that:
 
 | | bytes | share |
 |---|---:|---:|
 | comments | 466,011 | 31% |
-| docstrings | 376,536 | 25% |
+| docstrings | 376,558 | 25% |
 | executable code | 684,637 | 45% |
 
 **55% of the file is explanatory prose.** Nearly every guarantee
@@ -39,7 +39,7 @@ the file's own. Public methods are named, private ones counted; `*` marks a prop
 | 11 | 13468–14352 | 61,061 | `state_digest`, `witness`, `verify_witness`, `index_coherence`, `erasure_certificate`, `remember_certificate`, `governance_report`, +5 more _(+4 private)_ |
 | 12 | 14354–15241 | 61,769 | `verify_inclusion`, `merkle_consistency_proof`, `verify_consistency`, `verify_cosigned_anchor`, `detect_split_view`, `retire`, `retract_lineage`, +10 more _(+8 private)_ |
 | 13 | 15242–16081 | 60,070 | `route`, `as_of`, `believed_at`, `history`, `provenance`, `decisions_in_force`, `supersession_report` _(+11 private)_ |
-| 14 | 16082–17424 | 101,257 | `recall` _(+12 private)_ |
+| 14 | 16082–17424 | 101,279 | `recall` _(+12 private)_ |
 | 15 | 17426–18356 | 64,793 | `influence_gate_report`, `credit`, `propagate_outcome`, `ratify`, `grade`, `convergence_report`, `slash` _(+22 private)_ |
 | 16 | 18357–19227 | 60,948 | `restore`, `monitor`, `spend_irreversible`, `irreversible_budget_report`, `recall_iterative`, `recall_iterative_start`, `recall_iterative_followup`, +4 more _(+7 private)_ |
 | 17 | 19228–20222 | 66,698 | `memory_report`, `consolidate`, `consolidate_clusters`, `apply_retention`, `sleep`, `session_salience`, `open_session`, +1 more _(+14 private)_ |

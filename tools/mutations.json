@@ -16995,5 +16995,50 @@
   "tests": [
    "tests/test_the_suite_never_writes_the_real_home.py"
   ]
+ },
+ {
+  "name": "3.28 sources: a missing relative source is served with no mark",
+  "file": "inspeximus/_sources.py",
+  "old": "            if _SCHEME.match(doc):\n                return None",
+  "new": "            if True:\n                return None",
+  "tests": [
+   "tests/test_a_source_is_checked_in_the_worktree_you_are_in.py"
+  ]
+ },
+ {
+  "name": "3.28 sources: a URL is called a missing file",
+  "file": "inspeximus/_sources.py",
+  "old": "            if _SCHEME.match(doc):\n                return None\n",
+  "new": "",
+  "tests": [
+   "tests/test_a_source_is_checked_in_the_worktree_you_are_in.py"
+  ]
+ },
+ {
+  "name": "3.28 sources: a missing relative source is called gone",
+  "file": "inspeximus/_sources.py",
+  "old": "== FRESH else UNRESOLVED_HERE",
+  "new": "== FRESH else ORPHANED",
+  "tests": [
+   "tests/test_a_source_is_checked_in_the_worktree_you_are_in.py"
+  ]
+ },
+ {
+  "name": "3.28 sources: a source at the worktree root is not found from a subdirectory",
+  "file": "inspeximus/_sources.py",
+  "old": "path = os.path.join(root, doc) if root else path",
+  "new": "path = path",
+  "tests": [
+   "tests/test_a_source_is_checked_in_the_worktree_you_are_in.py"
+  ]
+ },
+ {
+  "name": "3.28 sources: any file of the same name at the root counts as the source",
+  "file": "inspeximus/_sources.py",
+  "old": " and _compare_file(fp, path) == FRESH else",
+  "new": " else",
+  "tests": [
+   "tests/test_a_source_is_checked_in_the_worktree_you_are_in.py"
+  ]
  }
 ]

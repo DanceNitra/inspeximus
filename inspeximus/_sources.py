@@ -13,12 +13,16 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 
 FRESH, DRIFTED, ORPHANED = "FRESH", "DRIFTED", "ORPHANED"
 UNRESOLVED_HERE, NOT_CHECKED = "UNRESOLVED_HERE", "NOT_CHECKED"
 
 #: `recall` runs on every question, so it does not hash a file larger than this. It says NOT_CHECKED instead.
 RECALL_MAX_BYTES = 16 * 1024 * 1024
+
+#: A locator that starts with a scheme (https:, doi:) names no local file. One letter is a Windows drive.
+_SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]+:")
 
 _DIGESTS: dict = {}          # (path, size, mtime_ns) -> digests, for the recall path only
 _DIGESTS_MAX = 512
@@ -88,7 +92,7 @@ def compare(fingerprint: str, found: tuple) -> tuple:
 #: What a reader of a printed memory line is told.
 NOTES = {DRIFTED: "[source changed since this was written: read it again]",
          ORPHANED: "[its source file is gone]",
-         UNRESOLVED_HERE: "[its source file is not in this worktree]",
+         UNRESOLVED_HERE: "[its source file was not found here]",
          NOT_CHECKED: "[its source file was not checked]"}
 
 
@@ -100,9 +104,10 @@ def note(verdict) -> str:
 def status(rec: dict, base=None):
     """The verdict to show beside a served record, or None when there is nothing to say.
 
-    None covers FRESH, a record with no fingerprint, and a locator this process cannot address (a URL, or a relative
-    path that does not exist here): the last one is where the reader stands, not evidence about the source. The digest is
-    cached by path, size and modification time; `check_sources` always reads the file again."""
+    None covers FRESH, a record with no fingerprint, and a locator that names no local file (a URL). A relative path that
+    does not exist here is UNRESOLVED_HERE, never ORPHANED: it may exist where the memory was written. Until kyle641320
+    asked (anthropics/claude-code#70555) it was None, so a missing file looked like a checked one. The digest is cached
+    by path, size and modification time; `check_sources` always reads the file again."""
     fp = (rec.get("meta") or {}).get("source_sha256")
     src = rec.get("source")
     doc = src.get("doc") if isinstance(src, dict) else src
@@ -115,22 +120,35 @@ def status(rec: dict, base=None):
         if not os.path.isfile(path):
             if moved and os.path.isfile(doc):
                 return UNRESOLVED_HERE              # it exists only in the other worktree
-            return ORPHANED if os.path.isabs(doc) else None
-        st = os.stat(path)
-        if st.st_size > RECALL_MAX_BYTES:
-            return NOT_CHECKED
-        key = (path, st.st_size, st.st_mtime_ns)
-        found = _DIGESTS.get(key)
-        if found is None:
-            with open(path, "rb") as fh:
-                found = digests(fh.read())
-            if len(_DIGESTS) >= _DIGESTS_MAX:
-                _DIGESTS.clear()
-            _DIGESTS[key] = found
-        verdict = compare(fp, found)[0]
+            if os.path.isabs(doc):
+                return ORPHANED
+            if _SCHEME.match(doc):
+                return None
+            # The reader may stand in a subdirectory. A file of this name at the root of the worktree counts only when
+            # its content is the recorded one: another file can have the same name.
+            root = _root(base or os.getcwd())
+            path = os.path.join(root, doc) if root else path
+            return None if os.path.isfile(path) and _compare_file(fp, path) == FRESH else UNRESOLVED_HERE
+        verdict = _compare_file(fp, path)
         return None if verdict == FRESH else verdict
     except (OSError, ValueError):
         return NOT_CHECKED
+
+
+def _compare_file(fp, path):
+    """The verdict for the recorded fingerprint against the file at `path`, whose digest is cached."""
+    st = os.stat(path)
+    if st.st_size > RECALL_MAX_BYTES:
+        return NOT_CHECKED
+    key = (path, st.st_size, st.st_mtime_ns)
+    found = _DIGESTS.get(key)
+    if found is None:
+        with open(path, "rb") as fh:
+            found = digests(fh.read())
+        if len(_DIGESTS) >= _DIGESTS_MAX:
+            _DIGESTS.clear()
+        _DIGESTS[key] = found
+    return compare(fp, found)[0]
 
 
 # ── which project does the source belong to? (3.28.0) ──────────────────────────────────────────────────────────────

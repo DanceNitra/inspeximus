@@ -165,12 +165,40 @@ def test_recall_marks_the_changed_source_and_unmarks_it_when_the_file_is_restore
     assert not any("source_status" in h for h in m.recall("keys", worktree=str(a)))
 
 
-def test_a_url_and_a_relative_path_that_is_not_here_carry_no_mark(tmp_path):
+def test_a_locator_that_is_not_a_file_carries_no_mark(tmp_path):
     m = Inspeximus(path=str(tmp_path / "s.json"))
-    for i, doc in enumerate(("https://example.test/a", "not/here.md")):
+    for i, doc in enumerate(("https://example.test/a", "doi:10.1000/182")):
         m.remember(f"keys fact {i}", source={"doc": doc, "observed_sha256": "0" * 64})
     assert all((r["meta"] or {}).get("source_sha256") for r in m.items), "nothing was bound, so nothing is tested"
-    assert not any("source_status" in h for h in m.recall("keys fact", worktree=str(tmp_path)))
+    hits = m.recall("keys fact", worktree=str(tmp_path))
+    assert len(hits) == 2 and not any("source_status" in h for h in hits)
+
+
+def test_a_relative_source_that_is_missing_is_said_and_is_not_an_empty_answer(tmp_path, two, monkeypatch):
+    """kyle641320 in #70555: a missing file must not look like a checked one, nor like a search that found nothing."""
+    a, b = two
+    monkeypatch.chdir(a)
+    m = _store(tmp_path, "keys.py")
+    assert "source_status" not in m.recall("keys case", worktree=str(b))[0]              # control: the file is there
+    os.remove(b / "keys.py")
+    hit = m.recall("keys case", worktree=str(b))[0]
+    assert hit["text"] == FACT and hit["source_status"] == "UNRESOLVED_HERE"
+    assert _verdict(m, b) == {"UNRESOLVED_HERE": 1}                                      # the two checks agree
+    assert "source_status" not in m.recall("keys case", worktree=str(a))[0]              # the sender still has it
+    assert m.recall("zzqx", worktree=str(b)) == []
+    (b / "keys.py").write_bytes(BODY.encode())
+    assert "source_status" not in m.recall("keys case", worktree=str(b))[0]
+
+
+def test_a_relative_source_is_found_from_a_subdirectory_only_when_its_content_is_the_same(tmp_path, two, monkeypatch):
+    a, _ = two
+    (a / "src").mkdir()
+    monkeypatch.chdir(a)
+    m = _store(tmp_path, "keys.py")
+    assert "source_status" not in m.recall("keys case", worktree=str(a / "src"))[0]
+    _edit(a)                             # another file can have this name, so it is not called DRIFTED from here
+    assert m.recall("keys case", worktree=str(a / "src"))[0]["source_status"] == "UNRESOLVED_HERE"
+    assert m.recall("keys case", worktree=str(a))[0]["source_status"] == "DRIFTED"
 
 
 def test_a_large_file_and_a_network_share_are_named_as_not_checked(tmp_path, two, monkeypatch):
@@ -207,6 +235,10 @@ def test_the_prompt_hook_says_it_for_the_sessions_directory(tmp_path, two, monke
     assert "source changed" not in block(b)
     _edit(b)
     assert "source changed" in block(b) and "source changed" not in block(a)
+    m.items[0]["source"] = {"doc": "keys.py"}
+    assert "source changed" in block(b)                                         # control: the relative path is read
+    os.remove(b / "keys.py")
+    assert "source file was not found here" in block(b)
 
 
 def test_mcp_and_cli_pass_the_mark_on(tmp_path, two, monkeypatch, capsys):
@@ -222,7 +254,12 @@ def test_mcp_and_cli_pass_the_mark_on(tmp_path, two, monkeypatch, capsys):
     from inspeximus import mcp_server as srv
     monkeypatch.setattr(srv, "_MEM", m)
     monkeypatch.setattr(srv, "_PROJECT", None)
+    monkeypatch.setattr(srv, "_PATH", str(tmp_path / "s.json"))
     assert srv.recall("keys case", worktree=str(b))[0]["source_status"] == "DRIFTED"
     assert "source_status" not in srv.recall("keys case", worktree=str(a))[0]
     assert srv.check_sources(worktree=str(b))["verdict"] == "DRIFTED"
     assert srv.check_sources(worktree=str(a))["verdict"] == "CLEAN"
+    m.items[0]["source"] = {"doc": "keys.py"}
+    os.remove(b / "keys.py")
+    assert srv.recall("keys case", worktree=str(b))[0]["source_status"] == "UNRESOLVED_HERE"
+    assert srv.recall("zzqx", worktree=str(b)) == []

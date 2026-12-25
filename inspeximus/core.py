@@ -16413,8 +16413,8 @@ class Inspeximus:
         the project's own memories. `check_projects()` lists every such record, also those another project is missing.
 
         A hit whose source file no longer matches what the memory was written from carries `source_status`
-        (3.28.0): DRIFTED (it changed), ORPHANED (it is gone), UNRESOLVED_HERE (it exists only in another git worktree
-        of this repository) or NOT_CHECKED (a file over 16 MB, a network share, or a file that cannot be read). READ THE SOURCE AGAIN
+        (3.28.0): DRIFTED (it changed), ORPHANED (it is gone), UNRESOLVED_HERE (it was not found from
+        `worktree`; it may exist in another worktree or directory) or NOT_CHECKED (a file over 16 MB, a network share, or a file that cannot be read). READ THE SOURCE AGAIN
         before you act on such a hit. The key is absent when the source matches, and also when there was nothing to
         compare, so its absence is not proof: `check_sources()` counts what could be checked. `worktree` is the
         directory you work in; the default is the working directory. Order and membership do not change.
