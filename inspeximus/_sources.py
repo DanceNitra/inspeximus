@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import time
 
 FRESH, DRIFTED, ORPHANED = "FRESH", "DRIFTED", "ORPHANED"
 UNRESOLVED_HERE, NOT_CHECKED = "UNRESOLVED_HERE", "NOT_CHECKED"
@@ -163,13 +164,40 @@ def folders(doc, base=None):
         path = os.path.realpath(os.path.join(base or os.getcwd(), doc))
         if _is_remote(path) or not os.path.isfile(path):
             return None
-        root = _root(os.path.dirname(path))
-        if not root:
-            return None
-        from ._storelink import main_checkout
-        out = [os.path.basename(main_checkout(root) or root), os.path.basename(root)]
-        out += os.path.relpath(os.path.dirname(path), root).replace("\\", "/").split("/")
-        return list(dict.fromkeys(n for n in out if n and n != "."))
+        return _names(os.path.dirname(path))
+    except (OSError, ValueError):
+        return None
+
+
+def _names(directory):
+    root = _root(directory)
+    if not root:
+        return None
+    from ._storelink import main_checkout
+    out = [os.path.basename(main_checkout(root) or root), os.path.basename(root)]
+    out += os.path.relpath(directory, root).replace("\\", "/").split("/")
+    return list(dict.fromkeys(n for n in out if n and n != "."))
+
+
+#: [directory, time, names] of the last read: a bulk write asks once a second, not once a record (2.6 ms each).
+_HERE = (None, 0.0, None)
+_HERE_SECONDS = 1.0
+
+
+def working_folders():
+    """The same names for the directory this process works in, or None outside a git worktree.
+
+    `remember` reads it itself and takes no argument for it. A model that writes the text, the project label and the
+    source can get all three wrong in the same way, and then they agree; this is the one that it did not write."""
+    global _HERE
+    try:
+        cwd, now, last = os.getcwd(), time.monotonic(), _HERE          # one tuple, so a thread never reads half of it
+        if last[0] == cwd and now - last[1] < _HERE_SECONDS:
+            return list(last[2]) if last[2] else None
+        here = os.path.realpath(cwd)
+        names = None if _is_remote(here) else _names(here)
+        _HERE = (cwd, now, names)
+        return list(names) if names else None
     except (OSError, ValueError):
         return None
 

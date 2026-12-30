@@ -143,3 +143,65 @@ def test_the_mcp_tools_say_it(tmp_path, two, monkeypatch):
     assert marks[ok] is None and marks[bad] == "harbor"
     assert srv.check_sources(projects=True)["project_labels"]["verdict"] == "CONFLICT"
     assert "project_labels" not in srv.check_sources()
+
+
+# ── the folder the memory was written from ──────────────────────────────────────────────────────────────────────
+# u/Aztlan_CAR's second question: one model can write the text, the label and the source, all wrong in the same way.
+
+def _agreeing(tmp_path, two, monkeypatch, wrote_in):
+    """falcon's own decision written in falcon, and harbor's decision whose label AND source both say falcon."""
+    falcon, harbor = two
+    m = Inspeximus(path=str(tmp_path / "s.json"))
+    monkeypatch.chdir(harbor)
+    m.remember("harbor uses the blue template", project="harbor")
+    monkeypatch.chdir(falcon)
+    ok = m.remember("the deploy request was approved", project="falcon", source={"doc": str(falcon / "a.md")})
+    monkeypatch.chdir(wrote_in)
+    bad = m.remember("the deploy request was refused", project="falcon", source={"doc": str(falcon / "a.md")},
+                     meta={"written_in": ["falcon"]})                       # the writer cannot set the evidence
+    return m, ok, bad
+
+
+def test_a_label_and_a_source_that_agree_are_contradicted_by_the_working_folder(tmp_path, two, monkeypatch):
+    m, ok, bad = _agreeing(tmp_path, two, monkeypatch, two[1])
+    hits = _ask(m)
+    assert [h["id"] for h in hits][:2] == [ok, bad]
+    assert [h.get("written_in_project") for h in hits][:2] == [None, "harbor"]
+    assert [h["id"] for h in _ask(m, project_only=True)] == [ok]
+    rep = m.check_projects()
+    assert rep["written_elsewhere"] == [{"id": bad, "key": None, "project": "falcon", "written_in_project": "harbor"}]
+    assert (rep["ok"], rep["verdict"], rep["conflicts"], rep["written_in_known"]) == (False, "WRITTEN_ELSEWHERE", [], 3)
+
+
+def test_all_three_wrong_is_not_seen(tmp_path, two, monkeypatch):
+    """The stated limit: written in falcon, labelled falcon, source in falcon. Nothing here can tell."""
+    m, ok, bad = _agreeing(tmp_path, two, monkeypatch, two[0])
+    assert m.check_projects()["ok"] and not any("written_in_project" in h for h in _ask(m))
+
+
+def test_a_source_conflict_is_reported_once(tmp_path, two, monkeypatch):
+    monkeypatch.chdir(two[1])
+    m, ok, bad = _store(tmp_path, two)
+    rep = m.check_projects()
+    assert [c["id"] for c in rep["conflicts"]] == [bad] and [w["id"] for w in rep["written_elsewhere"]] == [ok]
+
+
+def test_no_project_or_no_worktree_keeps_nothing(tmp_path, two, monkeypatch):
+    m = Inspeximus(path=str(tmp_path / "s.json"))
+    monkeypatch.chdir(two[0])
+    m.remember("no project")
+    monkeypatch.chdir(tmp_path)
+    from inspeximus import _sources
+    if _sources._root(str(tmp_path)) is None:
+        m.remember("no worktree", project="falcon")
+    assert not any("written_in" in r["meta"] for r in m.items)
+
+
+def test_the_mcp_recall_shows_the_working_folder(tmp_path, two, monkeypatch):
+    pytest.importorskip("mcp")
+    from inspeximus import mcp_server as srv
+    m, ok, bad = _agreeing(tmp_path, two, monkeypatch, two[1])
+    monkeypatch.setattr(srv, "_MEM", m)
+    monkeypatch.setattr(srv, "_PROJECT", "falcon")
+    marks = {h["id"]: h.get("written_in_project") for h in srv.recall("was the deploy request approved or refused")}
+    assert marks[ok] is None and marks[bad] == "harbor"

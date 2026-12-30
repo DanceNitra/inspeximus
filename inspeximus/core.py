@@ -498,7 +498,7 @@ _RESERVED_META = frozenset({
     "reopened_surfaced_prior", "retracted_reason", "revert_nonce", "session_seq",
     "source_seen_at", "source_sha256",
     # Where the source lies, kept apart from the project label so that it can contradict it.
-    "source_folders",
+    "source_folders", "written_in",
     # Reserved for the same reason as the fingerprint itself: a writer that could set these could
     # declare its own memory observation-bound, which is exactly the trust-tier hole this keyspace
     # exists to close. `observed_sha256` arrives through source=, is copied here by remember(), and
@@ -3469,6 +3469,15 @@ def _project_conflict(rec, labels) -> "str | None":
     return contradicts(_project_of(rec), names, labels)
 
 
+def _written_elsewhere(rec, labels) -> "str | None":
+    """The project whose folder the record was written from, when its label names a different one, or None."""
+    names = (rec.get("meta") or {}).get("written_in")
+    if not names:
+        return None
+    from ._sources import contradicts
+    return contradicts(_project_of(rec), names, labels)
+
+
 def _source_status(rec, worktree=None):
     """`_sources.status`, imported when the first record with a source fingerprint is served."""
     from ._sources import status
@@ -4667,6 +4676,10 @@ class Inspeximus:
         # so an unscoped store is byte-identical to one written before this existed.
         if project is not None:
             rec["meta"]["project"] = str(project)
+            from ._sources import working_folders
+            _here = working_folders()
+            if _here:
+                rec["meta"]["written_in"] = _here     # read here, never passed in: see check_projects()
             if _sdoc:
                 # KEPT APART FROM THE LABEL (3.28.0): the folders the source lies in, so that a wrong label can be
                 # contradicted later without trusting it. See check_projects().
@@ -7773,13 +7786,19 @@ class Inspeximus:
           UNLABELLED    no project label. When the source names one, the record is listed in `suggested`
           NO_EVIDENCE   no source, or no local file in a git worktree to read it from
 
-        `ok` is False on any conflict, and also when no record could be compared: an empty check is not a pass.
-        A label and a source that are BOTH wrong agree with each other, and nothing here can see that."""
+        `written_elsewhere` lists the records whose label no source contradicts, but which were written while the
+        process worked in the folder of ANOTHER project of this store. The library reads that folder itself, so it also
+        reaches a label and a source that are wrong in the same way. It is a reason to look and not a proof: a session
+        in one project may write a true memory about another. `written_in_known` counts the records that carry it.
+
+        `ok` is False on any conflict or any record in `written_elsewhere`, and also when no record could be compared:
+        an empty check is not a pass. When the label, the source and the working folder all name the wrong project,
+        nothing here can see that."""
         from . import _sources
         rows = [r for r in self._tenant_rows() if r.get("status") == "active"]
         labels = {_project_of(r) for r in rows} - {None}
         counts = dict.fromkeys(("CONFLICT", "AGREES", "NOT_NAMED", "UNLABELLED", "NO_EVIDENCE"), 0)
-        conflicts, suggested = [], []
+        conflicts, suggested, elsewhere, written = [], [], [], 0
         for r in rows:
             label = _project_of(r)
             names = (r.get("meta") or {}).get("source_folders") or _sources.folders(Inspeximus._raw_source(r))
@@ -7789,10 +7808,14 @@ class Inspeximus:
                 if named:
                     suggested.append({"id": r.get("id"), "project": named})
                 continue
+            other = _sources.contradicts(label, names, lambda: labels)
+            written += bool((r.get("meta") or {}).get("written_in"))
+            wrote = None if other else _written_elsewhere(r, lambda: labels)
+            if wrote:
+                elsewhere.append({"id": r.get("id"), "key": r.get("key"), "project": label, "written_in_project": wrote})
             if not names:
                 counts["NO_EVIDENCE"] += 1
                 continue
-            other = _sources.contradicts(label, names, lambda: labels)
             if other:
                 counts["CONFLICT"] += 1
                 conflicts.append({"id": r.get("id"), "key": r.get("key"), "project": label, "source_project": other})
@@ -7801,10 +7824,12 @@ class Inspeximus:
             else:
                 counts["NOT_NAMED"] += 1
         compared = counts["CONFLICT"] + counts["AGREES"]
-        return {"ok": bool(compared) and not conflicts,
-                "verdict": "CONFLICT" if conflicts else "CLEAN" if compared else "NOTHING_COMPARED",
+        return {"ok": bool(compared) and not conflicts and not elsewhere,
+                "verdict": ("CONFLICT" if conflicts else "WRITTEN_ELSEWHERE" if elsewhere else
+                            "CLEAN" if compared else "NOTHING_COMPARED"),
                 "records": len(rows), "compared": compared, "counts": counts,
-                "conflicts": conflicts[:200], "suggested": suggested[:200]}
+                "conflicts": conflicts[:200], "suggested": suggested[:200],
+                "written_elsewhere": elsewhere[:200], "written_elsewhere_count": len(elsewhere), "written_in_known": written}
 
     def check_sources(self, resolver=None, project: str | None = None, worktree: str | None = None) -> dict:
         """Has the SOURCE each memory came from changed, or gone? Returns a report, never a boolean.
@@ -16411,6 +16436,8 @@ class Inspeximus:
         With `project=`, a hit whose source lies in the folder of ANOTHER project of this store, and not in its own,
         carries `project_conflict: <that project>` (3.28.0): its label may be wrong. At equal relevance it comes after
         the project's own memories. `check_projects()` lists every such record, also those another project is missing.
+        `written_in_project: <that project>` (3.28.0) says that the memory was WRITTEN from the folder of another
+        project. It ranks the same way, and `project_only=True` leaves it out. It can be right: check it first.
 
         A hit whose source file no longer matches what the memory was written from carries `source_status`
         (3.28.0): DRIFTED (it changed), ORPHANED (it is gone), UNRESOLVED_HERE (it was not found from
@@ -17025,6 +17052,7 @@ class Inspeximus:
         # otherwise it is ranked with the unstamped ones and the hit says `project_conflict`. Read here, not in the pool:
         # the pool is kept between recalls, and a label written later can start a contradiction.
         _conflicts: dict = {}
+        _elsewhere: dict = {}
         if project is not None and scored:
             _labels: list = []
 
@@ -17037,15 +17065,20 @@ class Inspeximus:
                     _c = _project_conflict(_t[2], _known)
                     if _c:
                         _conflicts[_t[2]["id"]] = _c
-            if project_only and _conflicts:
-                scored = [_t for _t in scored if _t[2]["id"] not in _conflicts]
+                if _t[2]["id"] not in _conflicts and (_t[2].get("meta") or {}).get("written_in"):
+                    _c = _written_elsewhere(_t[2], _known)
+                    if _c:
+                        _elsewhere[_t[2]["id"]] = _c
+            if project_only and (_conflicts or _elsewhere):
+                scored = [_t for _t in scored if _t[2]["id"] not in _conflicts and _t[2]["id"] not in _elsewhere]
         if project is not None and not project_only and len(scored) > 1:
             _groups: dict = {}
             for _i, _t in enumerate(scored):
                 _groups.setdefault(round(_t[1], 9), []).append(_i)
             for _places in _groups.values():
                 _rows = [scored[_i] for _i in _places]
-                _own = [t for t in _rows if _project_of(t[2]) is not None and t[2].get("id") not in _conflicts]
+                _own = [t for t in _rows if _project_of(t[2]) is not None and t[2].get("id") not in _conflicts
+                        and t[2].get("id") not in _elsewhere]
                 if _own and len(_own) != len(_rows):
                     for _i, _t in zip(_places, _own + [t for t in _rows if not any(t is o for o in _own)]):
                         scored[_i] = _t
@@ -17278,6 +17311,8 @@ class Inspeximus:
                     _o["source_status"] = _st
             if r["id"] in _conflicts:
                 _o["project_conflict"] = _conflicts[r["id"]]      # its source lies in that project's folder
+            if r["id"] in _elsewhere:
+                _o["written_in_project"] = _elsewhere[r["id"]]    # it was written from that project's folder
             if project is not None and _project_of(r) is None:
                 _o["project_unknown"] = True      # present only when true: nothing says this memory is about `project`
             if (r.get("status") or "") == "superseded":

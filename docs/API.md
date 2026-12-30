@@ -163,8 +163,16 @@ written, so they do not depend on the label.
 
 `conflicts` lists both names, and a person decides which one is right. `recall(project=...)` marks such a hit with
 `project_conflict`, ranks it after the project's own memories at equal relevance, and leaves it out with
-`project_only=True`. A label and a source that are both wrong agree with each other: this check cannot see that. The MCP tool
-`check_sources(projects=True)` returns the same report in `project_labels`.
+`project_only=True`. The MCP tool `check_sources(projects=True)` returns the same report in `project_labels`.
+
+**Was the memory written from the project it names? (3.28.0)** A label and a source that are both wrong agree with each
+other. When a memory with a project is written, `remember` therefore also keeps the folder names of the working directory,
+from the main checkout of its git worktree down. It reads them itself; a caller cannot pass or replace them. `written_elsewhere` lists the
+memories that were written from the folder of another project of this store, and the verdict is then `WRITTEN_ELSEWHERE`.
+`recall(project=...)` marks such a hit with `written_in_project`, ranks it after the project's own memories at equal
+relevance, and leaves it out with `project_only=True`. It is a reason to look and not a proof: a session in one project can
+write a true memory about another. Outside a git worktree nothing is kept. When the working directory is wrong too, no
+check here can see it.
 
 **Is the source still what the memory was written from? (3.28.0)** When `remember(source={"doc": <path>})` names a file,
 the store keeps its digest. `recall` compares the file again and adds `source_status` to a hit that no longer matches:

@@ -6,13 +6,13 @@ matching the code rather than quietly becoming fiction.
 
 ## Why one big file, and why the size is not the problem
 
-`inspeximus/core.py` is **1,527,206 bytes** across **22,420 lines**. Of that:
+`inspeximus/core.py` is **1,529,592 bytes** across **22,455 lines**. Of that:
 
 | | bytes | share |
 |---|---:|---:|
-| comments | 466,011 | 31% |
-| docstrings | 376,558 | 25% |
-| executable code | 684,637 | 45% |
+| comments | 466,011 | 30% |
+| docstrings | 377,408 | 25% |
+| executable code | 686,173 | 45% |
 
 **55% of the file is explanatory prose.** Nearly every guarantee
 carries the reason it exists and, usually, the failure that produced it. That is the audit
@@ -26,31 +26,31 @@ the file's own. Public methods are named, private ones counted; `*` marks a prop
 
 | block | lines | bytes | public methods |
 |---:|---|---:|---|
-| 1 | 3545–4321 | 70,458 | _1 private only_ |
-| 2 | 4322–5116 | 63,243 | `remember` _(+5 private)_ |
-| 3 | 5118–6265 | 68,860 | `current`, `l1_stats`, `l1_invalidate`, `l1_flush`, `publish_event`, `poll_events`, `events_tip`, +8 more _(+24 private)_ |
-| 4 | 6266–7416 | 73,956 | `audit_the_audits` _(+1 private)_ |
-| 5 | 7417–8840 | 102,942 | `identifier_contract`, `commitment_supports`, `check_projects`, `check_sources`, `verify_attestations`, `verify_writes` _(+1 private)_ |
-| 6 | 8842–9748 | 63,222 | `context_unbound`, `recommit`, `verify_attribution`, `provisional`, `confirm`, `discard_provisional`, `candidates`, +4 more _(+11 private)_ |
-| 7 | 9750–10650 | 61,691 | `distill_and_remember`, `observe`, `reopened`, `resolve_reopened`, `remember_dedup`, `declare_out_of_band_deletion`, `forget`, +2 more _(+16 private)_ |
-| 8 | 10651–11582 | 62,240 | `objections`, `read_guard_report`, `stamp_read_guards`, `release_quarantine`, `register_erasure_target`, `forget_subject` _(+23 private)_ |
-| 9 | 11583–12496 | 61,181 | `erase_past_copies`, `reload`, `refresh`, `export_changeset` _(+21 private)_ |
-| 10 | 12497–13467 | 65,472 | `import_changeset`, `items*`, `pii_report`, `forget_pii`, `for_tenant`, `grant`, `revoke`, +6 more _(+12 private)_ |
-| 11 | 13468–14352 | 61,061 | `state_digest`, `witness`, `verify_witness`, `index_coherence`, `erasure_certificate`, `remember_certificate`, `governance_report`, +5 more _(+4 private)_ |
-| 12 | 14354–15241 | 61,769 | `verify_inclusion`, `merkle_consistency_proof`, `verify_consistency`, `verify_cosigned_anchor`, `detect_split_view`, `retire`, `retract_lineage`, +10 more _(+8 private)_ |
-| 13 | 15242–16081 | 60,070 | `route`, `as_of`, `believed_at`, `history`, `provenance`, `decisions_in_force`, `supersession_report` _(+11 private)_ |
-| 14 | 16082–17424 | 101,279 | `recall` _(+12 private)_ |
-| 15 | 17426–18356 | 64,793 | `influence_gate_report`, `credit`, `propagate_outcome`, `ratify`, `grade`, `convergence_report`, `slash` _(+22 private)_ |
-| 16 | 18357–19227 | 60,948 | `restore`, `monitor`, `spend_irreversible`, `irreversible_budget_report`, `recall_iterative`, `recall_iterative_start`, `recall_iterative_followup`, +4 more _(+7 private)_ |
-| 17 | 19228–20222 | 66,698 | `memory_report`, `consolidate`, `consolidate_clusters`, `apply_retention`, `sleep`, `session_salience`, `open_session`, +1 more _(+14 private)_ |
-| 18 | 20223–21273 | 74,979 | `session_context`, `contradictions`, `check_conflict`, `verify_claim`, `selection_integrity`, `check_self_narration`, `value_by_cohort`, +9 more _(+10 private)_ |
-| 19 | 21274–21331 | 3,688 | `flush` _(+1 private)_ |
+| 1 | 3554–4330 | 70,458 | _1 private only_ |
+| 2 | 4331–5129 | 63,458 | `remember` _(+5 private)_ |
+| 3 | 5131–6278 | 68,860 | `current`, `l1_stats`, `l1_invalidate`, `l1_flush`, `publish_event`, `poll_events`, `events_tip`, +8 more _(+24 private)_ |
+| 4 | 6279–7429 | 73,956 | `audit_the_audits` _(+1 private)_ |
+| 5 | 7430–8865 | 103,995 | `identifier_contract`, `commitment_supports`, `check_projects`, `check_sources`, `verify_attestations`, `verify_writes` _(+1 private)_ |
+| 6 | 8867–9773 | 63,222 | `context_unbound`, `recommit`, `verify_attribution`, `provisional`, `confirm`, `discard_provisional`, `candidates`, +4 more _(+11 private)_ |
+| 7 | 9775–10675 | 61,691 | `distill_and_remember`, `observe`, `reopened`, `resolve_reopened`, `remember_dedup`, `declare_out_of_band_deletion`, `forget`, +2 more _(+16 private)_ |
+| 8 | 10676–11607 | 62,240 | `objections`, `read_guard_report`, `stamp_read_guards`, `release_quarantine`, `register_erasure_target`, `forget_subject` _(+23 private)_ |
+| 9 | 11608–12521 | 61,181 | `erase_past_copies`, `reload`, `refresh`, `export_changeset` _(+21 private)_ |
+| 10 | 12522–13492 | 65,472 | `import_changeset`, `items*`, `pii_report`, `forget_pii`, `for_tenant`, `grant`, `revoke`, +6 more _(+12 private)_ |
+| 11 | 13493–14377 | 61,061 | `state_digest`, `witness`, `verify_witness`, `index_coherence`, `erasure_certificate`, `remember_certificate`, `governance_report`, +5 more _(+4 private)_ |
+| 12 | 14379–15266 | 61,769 | `verify_inclusion`, `merkle_consistency_proof`, `verify_consistency`, `verify_cosigned_anchor`, `detect_split_view`, `retire`, `retract_lineage`, +10 more _(+8 private)_ |
+| 13 | 15267–16106 | 60,070 | `route`, `as_of`, `believed_at`, `history`, `provenance`, `decisions_in_force`, `supersession_report` _(+11 private)_ |
+| 14 | 16107–17459 | 102,031 | `recall` _(+12 private)_ |
+| 15 | 17461–18391 | 64,793 | `influence_gate_report`, `credit`, `propagate_outcome`, `ratify`, `grade`, `convergence_report`, `slash` _(+22 private)_ |
+| 16 | 18392–19262 | 60,948 | `restore`, `monitor`, `spend_irreversible`, `irreversible_budget_report`, `recall_iterative`, `recall_iterative_start`, `recall_iterative_followup`, +4 more _(+7 private)_ |
+| 17 | 19263–20257 | 66,698 | `memory_report`, `consolidate`, `consolidate_clusters`, `apply_retention`, `sleep`, `session_salience`, `open_session`, +1 more _(+14 private)_ |
+| 18 | 20258–21308 | 74,979 | `session_context`, `contradictions`, `check_conflict`, `verify_claim`, `selection_integrity`, `check_self_narration`, `value_by_cohort`, +9 more _(+10 private)_ |
+| 19 | 21309–21366 | 3,688 | `flush` _(+1 private)_ |
 
-**350 methods** on `Inspeximus`: 146 public, 204 private. Top-level functions outside the class: **121**. Other classes: **17** (_LazyReceiptsTail, _SmuggledParams, _IntentGroups, AmbiguousSubject, _RecordList, _TrackedDict, _TrackedList, WriteBlocked, SidecarMalformed, StoreChangedOnDisk, ProofNotWritten, StoreLockTimeout, StoreLockUnavailable, _StoreLock, UnresolvedLineage, _TenantBucket, _TenantView).
+**350 methods** on `Inspeximus`: 146 public, 204 private. Top-level functions outside the class: **122**. Other classes: **17** (_LazyReceiptsTail, _SmuggledParams, _IntentGroups, AmbiguousSubject, _RecordList, _TrackedDict, _TrackedList, WriteBlocked, SidecarMalformed, StoreChangedOnDisk, ProofNotWritten, StoreLockTimeout, StoreLockUnavailable, _StoreLock, UnresolvedLineage, _TenantBucket, _TenantView).
 
 ## Index
 
 Every public method, alphabetically, with the line it starts on.
 
-`admissibility_preconditions` 6132 · `admit` 18920 · `anchor` 14205 · `apply_retention` 19679 · `as_agent` 13135 · `as_of` 15501 · `audit_the_audits` 6266 · `believed_at` 15593 · `can_read` 13065 · `candidates` 9534 · `check_conflict` 20301 · `check_projects` 7762 · `check_self_narration` 20576 · `check_sources` 7809 · `classify_reversion` 15128 · `close_session` 20125 · `commitment_supports` 7721 · `compact_vectors` 20948 · `confirm` 9498 · `consolidate` 19397 · `consolidate_clusters` 19614 · `context_unbound` 8868 · `contradictions` 20277 · `convergence_report` 18193 · `credit` 17960 · `current` 5576 · `decisions_in_force` 15802 · `declare_out_of_band_deletion` 10073 · `detect_split_view` 14536 · `discard_candidate` 9588 · `discard_provisional` 9522 · `dispatch_events` 5779 · `distill_and_remember` 9760 · `enable_receipts` 5810 · `erase_past_copies` 11583 · `erasure_audit` 13202 · `erasure_certificate` 13868 · `erasure_report` 13186 · `events_tip` 5757 · `explain_growth` 14132 · `export_changeset` 12476 · `flush` 21309 · `for_tenant` 12787 · `forget` 10103 · `forget_pii` 12694 · `forget_subject` 11000 · `governance_report` 14019 · `grade` 18158 · `grant` 12908 · `grant_log` 13116 · `grants` 13099 · `graph` 20607 · `head_path` 6027 · `history` 15639 · `identifier_contract` 7417 · `import_changeset` 12497 · `inclusion_proof` 14276 · `index_coherence` 13777 · `influence_gate_report` 17820 · `irreversible_budget_report` 18708 · `items` 12547 · `l1_flush` 5660 · `l1_invalidate` 5646 · `l1_stats` 5641 · `memory_index` 19031 · `memory_report` 19228 · `merkle_consistency_proof` 14373 · `merkle_root` 14271 · `monitor` 18463 · `object_processing` 10577 · `objections` 10651 · `observe` 9824 · `open_session` 19849 · `pii_report` 12631 · `poll_events` 5700 · `promote_candidate` 9559 · `propagate_outcome` 18085 · `provenance` 15666 · `provisional` 9471 · `publish_event` 5667 · `ratify` 18131 · `read_guard_report` 10856 · `read_head` 6113 · `reanchor_head` 6124 · `recall` 16362 · `recall_iterative` 18781 · `recall_iterative_followup` 18874 · `recall_iterative_start` 18838 · `receipts_compact` 20897 · `receipts_to_legacy` 20905 · `receipts_to_tail` 20911 · `recommit` 8915 · `rederive` 14693 · `reembed` 20702 · `refresh` 12192 · `register_erasure_target` 10984 · `release_quarantine` 10955 · `reload` 12164 · `remember` 4351 · `remember_certificate` 13959 · `remember_decision` 9680 · `remember_dedup` 10057 · `reopened` 9970 · `resolve_objection` 10614 · `resolve_reopened` 10003 · `restore` 18357 · `restore_intent` 14964 · `restore_now` 15103 · `retire` 14580 · `retract_lineage` 14655 · `revert` 14855 · `revert_capability` 14806 · `revert_challenge` 14799 · `revert_intent` 14956 · `revert_now` 15115 · `revoke` 12932 · `route` 15254 · `selection_integrity` 20533 · `session_context` 20223 · `session_salience` 19783 · `set_index_line` 19193 · `shred` 20674 · `slash` 18252 · `sleep` 19710 · `spend_irreversible` 18594 · `stamp_read_guards` 10888 · `state_digest` 13468 · `subgraph` 20633 · `submit_revert` 15005 · `subscribe` 5763 · `supersession_report` 15875 · `support_challenge_for` 9639 · `transparent_statement` 14292 · `unsubscribe` 5776 · `vacuum` 20918 · `value_by_cohort` 20594 · `verify_attestations` 8107 · `verify_attribution` 8991 · `verify_claim` 20369 · `verify_consistency` 14382 · `verify_cosigned_anchor` 14449 · `verify_inclusion` 14354 · `verify_witness` 13627 · `verify_writes` 8252 · `why_recalled` 18953 · `witness` 13506
+`admissibility_preconditions` 6145 · `admit` 18955 · `anchor` 14230 · `apply_retention` 19714 · `as_agent` 13160 · `as_of` 15526 · `audit_the_audits` 6279 · `believed_at` 15618 · `can_read` 13090 · `candidates` 9559 · `check_conflict` 20336 · `check_projects` 7775 · `check_self_narration` 20611 · `check_sources` 7834 · `classify_reversion` 15153 · `close_session` 20160 · `commitment_supports` 7734 · `compact_vectors` 20983 · `confirm` 9523 · `consolidate` 19432 · `consolidate_clusters` 19649 · `context_unbound` 8893 · `contradictions` 20312 · `convergence_report` 18228 · `credit` 17995 · `current` 5589 · `decisions_in_force` 15827 · `declare_out_of_band_deletion` 10098 · `detect_split_view` 14561 · `discard_candidate` 9613 · `discard_provisional` 9547 · `dispatch_events` 5792 · `distill_and_remember` 9785 · `enable_receipts` 5823 · `erase_past_copies` 11608 · `erasure_audit` 13227 · `erasure_certificate` 13893 · `erasure_report` 13211 · `events_tip` 5770 · `explain_growth` 14157 · `export_changeset` 12501 · `flush` 21344 · `for_tenant` 12812 · `forget` 10128 · `forget_pii` 12719 · `forget_subject` 11025 · `governance_report` 14044 · `grade` 18193 · `grant` 12933 · `grant_log` 13141 · `grants` 13124 · `graph` 20642 · `head_path` 6040 · `history` 15664 · `identifier_contract` 7430 · `import_changeset` 12522 · `inclusion_proof` 14301 · `index_coherence` 13802 · `influence_gate_report` 17855 · `irreversible_budget_report` 18743 · `items` 12572 · `l1_flush` 5673 · `l1_invalidate` 5659 · `l1_stats` 5654 · `memory_index` 19066 · `memory_report` 19263 · `merkle_consistency_proof` 14398 · `merkle_root` 14296 · `monitor` 18498 · `object_processing` 10602 · `objections` 10676 · `observe` 9849 · `open_session` 19884 · `pii_report` 12656 · `poll_events` 5713 · `promote_candidate` 9584 · `propagate_outcome` 18120 · `provenance` 15691 · `provisional` 9496 · `publish_event` 5680 · `ratify` 18166 · `read_guard_report` 10881 · `read_head` 6126 · `reanchor_head` 6137 · `recall` 16387 · `recall_iterative` 18816 · `recall_iterative_followup` 18909 · `recall_iterative_start` 18873 · `receipts_compact` 20932 · `receipts_to_legacy` 20940 · `receipts_to_tail` 20946 · `recommit` 8940 · `rederive` 14718 · `reembed` 20737 · `refresh` 12217 · `register_erasure_target` 11009 · `release_quarantine` 10980 · `reload` 12189 · `remember` 4360 · `remember_certificate` 13984 · `remember_decision` 9705 · `remember_dedup` 10082 · `reopened` 9995 · `resolve_objection` 10639 · `resolve_reopened` 10028 · `restore` 18392 · `restore_intent` 14989 · `restore_now` 15128 · `retire` 14605 · `retract_lineage` 14680 · `revert` 14880 · `revert_capability` 14831 · `revert_challenge` 14824 · `revert_intent` 14981 · `revert_now` 15140 · `revoke` 12957 · `route` 15279 · `selection_integrity` 20568 · `session_context` 20258 · `session_salience` 19818 · `set_index_line` 19228 · `shred` 20709 · `slash` 18287 · `sleep` 19745 · `spend_irreversible` 18629 · `stamp_read_guards` 10913 · `state_digest` 13493 · `subgraph` 20668 · `submit_revert` 15030 · `subscribe` 5776 · `supersession_report` 15900 · `support_challenge_for` 9664 · `transparent_statement` 14317 · `unsubscribe` 5789 · `vacuum` 20953 · `value_by_cohort` 20629 · `verify_attestations` 8132 · `verify_attribution` 9016 · `verify_claim` 20404 · `verify_consistency` 14407 · `verify_cosigned_anchor` 14474 · `verify_inclusion` 14379 · `verify_witness` 13652 · `verify_writes` 8277 · `why_recalled` 18988 · `witness` 13531
 

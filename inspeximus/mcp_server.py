@@ -843,6 +843,8 @@ def _compact(rec: dict, snippet_chars: int) -> dict:
         out["project_unknown"] = True
     if rec.get("project_conflict"):
         out["project_conflict"] = rec["project_conflict"]
+    if rec.get("written_in_project"):
+        out["written_in_project"] = rec["written_in_project"]
     if rec.get("source_status"):
         out["source_status"] = rec["source_status"]
     return out
@@ -1105,6 +1107,7 @@ def recall(query: str, k: int = 6, full: bool = False, snippet_chars: int = 0,
 
     `project_conflict` on a hit names another project: the memory carries this project's label, and its source file lies
     in that project's folder. The label may be wrong, so check it before you act. `check_sources(projects=True)` lists them all.
+    `written_in_project` names the project whose folder the memory was written from, when that is not its own. Check it too.
 
     `source_status` on a hit means that its source file no longer matches what the memory was written from: DRIFTED
     (changed), ORPHANED (gone), UNRESOLVED_HERE (not found from here) or NOT_CHECKED. Read the source again
@@ -1864,7 +1867,8 @@ def check_sources(worktree: str | None = None, projects: bool = False) -> dict:
 
     `projects=True` adds `project_labels`: does each memory's project label agree with where its source file lies?
     `conflicts` lists the memories whose source lies in ANOTHER project's folder, with both names; a person decides which
-    one is right. It covers every project of the store. A label and a source that are both wrong agree with each other.
+    one is right. It covers every project of the store. `written_elsewhere` lists the memories written from another project's
+    folder, which also reaches a label and a source that are both wrong.
 
     Scoped to the bound tenant/project when there is one."""
     out = _MEM.check_sources(project=_PROJECT, worktree=worktree)
