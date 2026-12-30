@@ -129,8 +129,25 @@ def reap(pids, grace=5.0):
     return out
 
 
-def _report_and_exit(status, fd, delay, _exit):
+def _flush(files, limit=5.0):
+    """Write out what the run already printed: `os._exit` drops a buffered report, and its failures with it.
+
+    Measured 2026-12-30: a run with 4 failures into a file kept the first one only. In a thread with a limit,
+    because the stalled thread may hold the lock of the file."""
+    def run():
+        for f in files:
+            try:
+                f.flush()
+            except (OSError, ValueError, AttributeError):
+                pass
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    t.join(limit)
+
+
+def _report_and_exit(status, fd, delay, _exit, files=()):
     try:
+        _flush(files)
         out = os.fdopen(os.dup(fd), "w", encoding="utf-8", errors="replace")
         out.write("\n[exit guard] pid %d is still alive %d s after its session finished; its stacks follow, "
                   "and it now exits with status %d.\n" % (os.getpid(), delay, status or 1))
@@ -145,10 +162,10 @@ def _report_and_exit(status, fd, delay, _exit):
         _exit(status or 1)
 
 
-def arm(status, delay=EXIT_LIMIT_S, fd=2, _exit=os._exit):
+def arm(status, delay=EXIT_LIMIT_S, fd=2, _exit=os._exit, files=()):
     """Start the exit guard. `status` is the session's exit status; a stalled exit never reports 0."""
     fd = os.dup(fd)                     # pytest closes its saved stderr fd when capture stops; this copy stays
-    t = threading.Thread(target=lambda: (time.sleep(delay), _report_and_exit(status, fd, delay, _exit)),
+    t = threading.Thread(target=lambda: (time.sleep(delay), _report_and_exit(status, fd, delay, _exit, files)),
                          name="inspeximus-exit-guard", daemon=True)
     t.start()
     try:
@@ -204,8 +221,10 @@ class Plugin:
         # controller in its test loop, where the session watchdog (arm_session) covers it.
         if hasattr(session.config, "workerinput"):
             return
+        terminal = session.config.pluginmanager.getplugin("terminalreporter")
+        report = getattr(getattr(terminal, "_tw", None), "_file", None)
         arm(int(session.exitstatus or 0), delay=float(os.environ.get("EXIT_GUARD_LIMIT_S") or EXIT_LIMIT_S),
-            fd=original_stderr_fd(session.config))
+            fd=original_stderr_fd(session.config), files=(report, sys.__stdout__))
 
     def pytest_unconfigure(self, config):
         # trylast: xdist has torn its workers down by now, so what is left is a child a test leaked.

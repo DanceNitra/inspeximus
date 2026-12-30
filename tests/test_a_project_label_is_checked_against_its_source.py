@@ -189,7 +189,7 @@ def test_a_source_conflict_is_reported_once(tmp_path, two, monkeypatch):
 def test_no_project_or_no_worktree_keeps_nothing(tmp_path, two, monkeypatch):
     m = Inspeximus(path=str(tmp_path / "s.json"))
     monkeypatch.chdir(two[0])
-    m.remember("no project")
+    m.remember("no project", meta={"written_in": ["harbor"]})
     monkeypatch.chdir(tmp_path)
     from inspeximus import _sources
     if _sources._root(str(tmp_path)) is None:

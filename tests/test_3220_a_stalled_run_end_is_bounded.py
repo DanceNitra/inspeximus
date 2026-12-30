@@ -137,6 +137,23 @@ def test_a_green_run_that_stalls_at_exit_ends_red(tmp_path):
             _exit_guard.reap([pid])
 
 
+def test_a_stall_after_the_report_keeps_every_failure(tmp_path):
+    # Measured 2026-12-30: the run's temp folder took over 120 s to remove, and the log kept 1 of 4 failures.
+    d = tmp_path / "inner"
+    d.mkdir()
+    (d / "conftest.py").write_text(textwrap.dedent(INNER_CONFTEST % TESTS)
+                                   + "\ndef pytest_unconfigure(config):\n    import time; time.sleep(3600)\n", encoding="utf-8")
+    (d / "test_inner.py").write_text("def test_one():\n    assert 0\n\ndef test_two():\n    assert 0\n", encoding="utf-8")
+    (d / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
+    env = dict(os.environ, EXIT_GUARD_LIMIT_S="3", CI="")
+    env.pop("PYTHONUNBUFFERED", None)
+    p = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-n", "0", str(d)],
+                       capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120,
+                       cwd=str(d), env=env, stdin=subprocess.DEVNULL)
+    assert p.returncode == 1 and "[exit guard] pid" in p.stderr, (p.returncode, p.stderr[-2000:])
+    assert "2 failed" in p.stdout, p.stdout[-2000:]
+
+
 def test_this_suite_runs_with_the_guard(request):
     assert isinstance(request.config.pluginmanager.get_plugin("inspeximus-exit-guard"), _exit_guard.Plugin)
 

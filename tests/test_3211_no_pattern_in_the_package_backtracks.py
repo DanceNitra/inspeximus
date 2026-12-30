@@ -135,6 +135,24 @@ def test_the_confirmation_of_an_exponential_pattern_never_makes_one_unbounded_ca
     assert longest < 2.0, "a call of %.3g s at %d characters" % max((t, n) for n, t in frame.reads)
 
 
+def test_one_stall_does_not_stand_in_for_the_confirmation_floor(modeled):
+    # Full suite under load, 2026-12-30: claude_code._NO_REPLAY's `kill ... -name` stand-in, which is linear (13 ms at
+    # 50,000 characters, 984 ms at 3,200,000), read 0.003 s at 11,690 characters against 0.087 s at 46,760. One stalled
+    # reading had passed CONFIRM_FLOOR, so the smaller call stayed at 3 ms, where a load phase on the larger one decides.
+    def stalled_once(seconds, spike=0.0):
+        reads = []
+
+        def f(n):
+            reads.append(n)
+            return seconds(n) + (0.06 if len(reads) == 1 else 0.0) + (spike if n > 400 else 0.0)
+        return _Curve(f)
+    linear = stalled_once(lambda n: 0.003 * n / 200.0, spike=0.06)
+    assert not ra._confirmed(linear, "", "ab", "", 100, [])
+    assert linear.reads[0][1] > ra.CONFIRM_FLOOR, "the stall never passed the floor: the test proves nothing"
+    # CONTROL: the same stall on a quadratic call does not hide it.
+    assert ra._confirmed(stalled_once(lambda n: 0.003 * (n / 200.0) ** 2), "", "ab", "", 100, [])
+
+
 def test_a_slow_step_of_the_doubling_is_compared_not_flagged(modeled):
     # The doubling stops at the first step past SLOW_SECONDS. That stop is not a verdict: a LINEAR call that is slow
     # already at k (0.45 s at 200 characters) crosses 0.5 s on its first eighth-step and must still be cleared, by the

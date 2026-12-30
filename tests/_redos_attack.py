@@ -410,7 +410,7 @@ def attack(fn, units):
 #: `core._INSTRUCTION_SHAPES`, which is linear, read 0.056 s at 164,088 characters against under 0.007 s at 41,022:
 #: one load phase inflated all three larger readings past the floor, while the smaller side read clean. So the smaller
 #: call grows by eighths until it alone takes CONFIRM_FLOOR (up to CONFIRM_CAP characters, where under 50 ms is
-#: linear on its own), and the minimum of 3 is taken over small and large readings that alternate, so a load phase
+#: linear on its own), and the minimum of CONFIRM_READS is taken over small and large readings that alternate, so a load phase
 #: falls on both sides. A doubling is read first: a pattern that is exponential never reaches the 4x call.
 #:
 #: THE DOUBLING IS READ IN EIGHTHS, AND NO CALL IS MORE THAN ONE EIGHTH-STEP PAST THE LAST (3.23.1, CI job
@@ -429,15 +429,25 @@ def attack(fn, units):
 CONFIRM_RATIO = 8.0
 CONFIRM_FLOOR = 0.05
 CONFIRM_CAP = 4000000
+#: Readings behind each decision of the confirmation. One or two were not enough on a loaded machine (2026-12-30).
+CONFIRM_READS = 6
 
 
 def _confirmed(fn, pre, unit, suf, k, pts):
     def text(m):
         return pre + unit * m + suf
-    t, steps = _best(fn, text(k), reps=1), 0
+
+    def floor_reading():
+        # One stalled reading is not the floor: a reading that passes it is repeated and the minimum counts.
+        t = _best(fn, text(k), reps=1)
+        for _ in range(CONFIRM_READS - 1):
+            if t >= CONFIRM_FLOOR:
+                t = min(t, _best(fn, text(k), reps=1))
+        return t
+    t, steps = floor_reading(), 0
     while t < CONFIRM_FLOOR and len(unit) * k < CONFIRM_CAP and steps < 64:
         k, steps = k + max(1, k // 8), steps + 1
-        t = _best(fn, text(k), reps=1)
+        t = floor_reading()
     if t < CONFIRM_FLOOR:
         return False                                          # CONFIRM_CAP characters in under 50 ms: linear
     m = k
@@ -445,16 +455,20 @@ def _confirmed(fn, pre, unit, suf, k, pts):
         m = min(2 * k, m + max(1, k // 8))
         t2 = _best(fn, text(m), reps=1)
         if t2 > (m / k) ** 4 * t:                             # faster than 16x for 2x: exponential; confirm it here
-            t, t2 = min(t, _best(fn, text(k), reps=1)), min(t2, _best(fn, text(m), reps=1))
-            pts.append((len(unit) * m, t2))
-            return t2 > (m / k) ** 4 * t
+            for _ in range(CONFIRM_READS - 1):                # stop at the first pair that clears it
+                t, t2 = min(t, _best(fn, text(k), reps=1)), min(t2, _best(fn, text(m), reps=1))
+                if t2 <= (m / k) ** 4 * t:
+                    break
+            else:
+                pts.append((len(unit) * m, t2))
+                return True
         if t2 > SLOW_SECONDS:
             break
     # 4x the input against CONFIRM_RATIO, or, when a step of the doubling already passed SLOW_SECONDS, that step
     # against the same exponent (4 ** 1.5 == CONFIRM_RATIO), so no call is larger than one already read.
     top = 4 * k if t2 <= SLOW_SECONDS else m
     small, big = [], []
-    for _ in range(3):                                        # interleaved: a load phase falls on both sides
+    for _ in range(CONFIRM_READS):                            # interleaved: a load phase falls on both sides
         small.append(_best(fn, text(k), reps=1))
         big.append(_best(fn, text(top), reps=1))
     t_small, t_big = min(small), min(big)

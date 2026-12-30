@@ -16058,6 +16058,15 @@
   "platform": "posix"
  },
  {
+  "name": "3.28 exit guard: a stalled exit drops the buffered report",
+  "file": "tests/_exit_guard.py",
+  "old": "        _flush(files)\n",
+  "new": "",
+  "tests": [
+   "tests/test_3220_a_stalled_run_end_is_bounded.py"
+  ]
+ },
+ {
   "name": "3.22 cited probes: a probe test has no pytest limit above its budget",
   "file": "tests/test_probes_cited_by_docs.py",
   "old": "    return [pytest.param(p, marks=pytest.mark.timeout(_budget(p) + _PYTEST_TIMEOUT_MARGIN)) for p in probes]\n",
@@ -16882,8 +16891,8 @@
  {
   "name": "3.28 project check: the writer can set the source folders",
   "file": "inspeximus/core.py",
-  "old": "    \"source_folders\",\n",
-  "new": "",
+  "old": "    \"source_folders\", \"written_in\",\n",
+  "new": "    \"written_in\",\n",
   "tests": [
    "tests/test_a_project_label_is_checked_against_its_source.py"
   ]
@@ -16891,8 +16900,8 @@
  {
   "name": "3.28 project check: project_only serves a contradicted memory",
   "file": "inspeximus/core.py",
-  "old": "            if project_only and _conflicts:",
-  "new": "            if False:",
+  "old": "if _t[2][\"id\"] not in _conflicts and _t[2][\"id\"] not in _elsewhere]",
+  "new": "if _t[2][\"id\"] not in _elsewhere]",
   "tests": [
    "tests/test_a_project_label_is_checked_against_its_source.py"
   ]
@@ -16900,8 +16909,8 @@
  {
   "name": "3.28 project check: a contradicted memory ties with the project's own",
   "file": "inspeximus/core.py",
-  "old": " and t[2].get(\"id\") not in _conflicts]",
-  "new": "]",
+  "old": " is not None and t[2].get(\"id\") not in _conflicts\n",
+  "new": " is not None\n",
   "tests": [
    "tests/test_a_project_label_is_checked_against_its_source.py"
   ]
@@ -16918,8 +16927,8 @@
  {
   "name": "3.28 project check: an empty project check passes",
   "file": "inspeximus/core.py",
-  "old": "\"ok\": bool(compared) and not conflicts,",
-  "new": "\"ok\": not conflicts,",
+  "old": "\"ok\": bool(compared) and not conflicts and",
+  "new": "\"ok\": not conflicts and",
   "tests": [
    "tests/test_a_project_label_is_checked_against_its_source.py"
   ]
@@ -16937,6 +16946,78 @@
   "name": "3.28 project check: the MCP hit drops project_conflict",
   "file": "inspeximus/mcp_server.py",
   "old": "    if rec.get(\"project_conflict\"):",
+  "new": "    if False:",
+  "tests": [
+   "tests/test_a_project_label_is_checked_against_its_source.py"
+  ]
+ },
+ {
+  "name": "3.28 project check: the working folder is not kept at write time",
+  "file": "inspeximus/core.py",
+  "old": "                rec[\"meta\"][\"written_in\"] = _here ",
+  "new": "                pass ",
+  "tests": [
+   "tests/test_a_project_label_is_checked_against_its_source.py"
+  ]
+ },
+ {
+  "name": "3.28 project check: the writer can set the working folder",
+  "file": "inspeximus/core.py",
+  "old": "    \"source_folders\", \"written_in\",\n",
+  "new": "    \"source_folders\",\n",
+  "tests": [
+   "tests/test_a_project_label_is_checked_against_its_source.py"
+  ]
+ },
+ {
+  "name": "3.28 project check: project_only serves a memory written elsewhere",
+  "file": "inspeximus/core.py",
+  "old": " and _t[2][\"id\"] not in _elsewhere]",
+  "new": "]",
+  "tests": [
+   "tests/test_a_project_label_is_checked_against_its_source.py"
+  ]
+ },
+ {
+  "name": "3.28 project check: a memory written elsewhere ties with the project's own",
+  "file": "inspeximus/core.py",
+  "old": "\n                        and t[2].get(\"id\") not in _elsewhere]",
+  "new": "]",
+  "tests": [
+   "tests/test_a_project_label_is_checked_against_its_source.py"
+  ]
+ },
+ {
+  "name": "3.28 project check: the hit does not say written_in_project",
+  "file": "inspeximus/core.py",
+  "old": "            if r[\"id\"] in _elsewhere:",
+  "new": "            if False:",
+  "tests": [
+   "tests/test_a_project_label_is_checked_against_its_source.py"
+  ]
+ },
+ {
+  "name": "3.28 project check: a memory written elsewhere passes the check",
+  "file": "inspeximus/core.py",
+  "old": " and not conflicts and not elsewhere,",
+  "new": " and not conflicts,",
+  "tests": [
+   "tests/test_a_project_label_is_checked_against_its_source.py"
+  ]
+ },
+ {
+  "name": "3.28 project check: the working folder of the last directory is kept after a change",
+  "file": "inspeximus/_sources.py",
+  "old": "last[0] == cwd and ",
+  "new": "",
+  "tests": [
+   "tests/test_a_project_label_is_checked_against_its_source.py"
+  ]
+ },
+ {
+  "name": "3.28 project check: the MCP hit drops written_in_project",
+  "file": "inspeximus/mcp_server.py",
+  "old": "    if rec.get(\"written_in_project\"):",
   "new": "    if False:",
   "tests": [
    "tests/test_a_project_label_is_checked_against_its_source.py"
@@ -17039,6 +17120,15 @@
   "new": " else",
   "tests": [
    "tests/test_a_source_is_checked_in_the_worktree_you_are_in.py"
+  ]
+ },
+ {
+  "name": "3.28: one stalled reading passes for the confirmation floor",
+  "file": "tests/_redos_attack.py",
+  "old": "        for _ in range(CONFIRM_READS - 1):\n            if t >= CONFIRM_FLOOR:",
+  "new": "        for _ in range(0):\n            if t >= CONFIRM_FLOOR:",
+  "tests": [
+   "tests/test_3211_no_pattern_in_the_package_backtracks.py::test_one_stall_does_not_stand_in_for_the_confirmation_floor"
   ]
  }
 ]
